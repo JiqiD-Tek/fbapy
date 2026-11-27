@@ -14,28 +14,38 @@ USAGE_STORY = 'STORY'
 
 
 class UsageCalculator:
-    """将原始用量换算为整数单位：1 元成本对应 100 万单位。"""
+    """将原始用量换算为整数单位：1 元估算成本对应 100 万单位。"""
 
-    # 识别 0.07 元/分钟，模型 0.003 元/千字符，合成 0.3 元/千字符。
-    ASR_UNITS_PER_MINUTE = 70_000
-    LLM_UNITS_PER_CHARACTER = 3
+    # ASR：4.5 元/小时 = 0.075 元/分钟 = 0.00125 元/秒
+    ASR_UNITS_PER_SECOND = 1_250
+
+    # TTS：豆包 TTS2.0 / 声音复刻2.0 = 0.0003 元/字符
     TTS_UNITS_PER_CHARACTER = 300
 
+    # LLM 粗估：
+    # 真实按 token 计费；当前账单可见输出约 3.6 units/token。
+    # 若暂时只能拿到字符数，这里用 4 units/字符 做保守整数近似。
+    LLM_UNITS_PER_CHARACTER_ESTIMATE = 4
+
     @classmethod
-    def calculate_quantity(cls, *, asr_characters: int, tts_characters: int) -> int:
-        """CHAT、STORY 共用算法；识别时长根据识别字符数和语速估算。"""
-        if asr_characters < 0:
-            raise ValueError('语音识别字符数不能为负数')
-        if tts_characters < 0:
-            raise ValueError('语音合成字符数不能为负数')
-        characters_per_minute = settings.ASR_CHARACTERS_PER_MINUTE
-        text_units = (
-            (asr_characters + tts_characters) * cls.LLM_UNITS_PER_CHARACTER
-            + tts_characters * cls.TTS_UNITS_PER_CHARACTER
-        )
-        # 统一分母后仅向上取整一次，全程整数运算。
-        numerator = asr_characters * cls.ASR_UNITS_PER_MINUTE + text_units * characters_per_minute
-        return (numerator + characters_per_minute - 1) // characters_per_minute
+    def calculate_quantity(
+        cls,
+        *,
+        asr_seconds: int,
+        asr_characters: int,
+        tts_characters: int,
+    ) -> int:
+        """按实际 ASR 秒数和字符数计算 ASR、LLM、TTS 总用量。"""
+        if asr_seconds < 0 or asr_characters < 0 or tts_characters < 0:
+            return 0
+
+        asr_quantity = asr_seconds * cls.ASR_UNITS_PER_SECOND
+        tts_quantity = tts_characters * cls.TTS_UNITS_PER_CHARACTER
+
+        # 这里把“ASR 输出文本 + TTS 输入文本”作为 LLM 文本量的粗略代理
+        llm_quantity = (asr_characters + tts_characters) * cls.LLM_UNITS_PER_CHARACTER_ESTIMATE
+
+        return asr_quantity + llm_quantity + tts_quantity
 
 
 class DeviceUsageService:
@@ -67,7 +77,7 @@ class DeviceUsageService:
     @staticmethod
     async def record_usage(
             *, db: AsyncSession, did: str, event_type: str, event_key: str,
-            asr_characters: int, tts_characters: int,
+            asr_seconds: int, asr_characters: int, tts_characters: int,
             usage_date: date | None = None,
     ) -> bool:
         return await DeviceUsageService._record(
@@ -76,7 +86,9 @@ class DeviceUsageService:
             event_type=event_type,
             event_key=event_key,
             quantity=UsageCalculator.calculate_quantity(
-                asr_characters=asr_characters, tts_characters=tts_characters,
+                asr_seconds=asr_seconds,
+                asr_characters=asr_characters,
+                tts_characters=tts_characters,
             ),
             usage_date=usage_date,
         )

@@ -17,13 +17,14 @@ class UpdateDeviceUsageParam(SchemaBase):
     event_key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)] = Field(
         description='事件幂等标识，同一事件重试使用同一标识',
     )
-    asr_characters: int = Field(ge=0, description='本次语音识别文本的字符数，同时估算大模型输入量')
-    tts_characters: int = Field(ge=0, description='本次语音合成文本的字符数，同时估算大模型输出量')
+    asr_seconds: int = Field(ge=0, description='语音识别时长，单位秒；故事创作上报 0')
+    asr_characters: int = Field(ge=0, description='识别文本字符数，用于估算大模型输入量；故事完成时上报故事要求文本字符数')
+    tts_characters: int = Field(ge=0, description='本次合成字符数；对话同时估算大模型输出，故事仅计算 TTS')
 
     @model_validator(mode='after')
     def validate_usage(self) -> 'UpdateDeviceUsageParam':
-        if self.asr_characters == 0 and self.tts_characters == 0:
-            raise ValueError('语音识别和语音合成字符数不能同时为零')
+        if self.asr_seconds == 0 and self.asr_characters == 0 and self.tts_characters == 0:
+            raise ValueError('语音识别时长、识别字符数和合成字符数不能同时为零')
         return self
 
 

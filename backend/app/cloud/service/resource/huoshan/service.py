@@ -631,8 +631,9 @@ class HuoshanVoiceService:
                 await device_usage_service.record_usage(
                     db=db,
                     did=result.device_did,
-                    event_key=result.task_id,
                     event_type='STORY',
+                    event_key=result.task_id,
+                    asr_seconds=0,
                     asr_characters=len(result.text),
                     tts_characters=sum(len(line.text) for line in result.lines),
                 )
