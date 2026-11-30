@@ -25,6 +25,10 @@ from backend.app.cloud.service.resource.huoshan.config import list_public_voices
 from backend.app.cloud.service.resource.huoshan.service import huoshan_voice_service
 from backend.app.cloud.service.resource.huoshan.tts.tts_cache import tts_cache
 from backend.app.cloud.service.resource.huoshan.tts.tts_stream import tts_stream_service
+from backend.app.cloud.service.resource.huoshan.tts.tts_stream_v2 import tts_stream_v2_service
+from backend.app.cloud.service.resource.huoshan.tts.tts_stream_v3 import tts_stream_v3_service
+from backend.app.cloud.service.resource.huoshan.tts.tts_v2 import tts_v2_service
+from backend.app.cloud.service.resource.huoshan.tts.tts_v3 import tts_v3_service
 from backend.common.log import log
 from backend.common.response.response_schema import ResponseSchemaModel, response_base
 from backend.common.security.auth import DependsDeviceOrJwtAuth
@@ -131,15 +135,64 @@ async def get_huoshan_story_synthesis(
     return response_base.success(data=data)
 
 
+# ---------------- 火山 TTS 语音合成部分 ----------------
 @router.post(
     '/tts/stream',
-    summary='提交火山双向语音合成流任务',
+    summary='提交火山 TTS 2.0 双向语音合成流任务',
     response_model_by_alias=False,
 )
 async def submit_huoshan_stream_tts(
         obj: HuoshanStreamTTSParam,
 ) -> ResponseSchemaModel[HuoshanStreamTTSResult]:
     data = await tts_stream_service.submit(obj)
+    return response_base.success(data=data)
+
+
+@router.post(
+    '/tts/v2',
+    summary='提交火山 TTS 2.0 HTTP 单向流语音合成任务',
+    response_model_by_alias=False,
+)
+async def submit_huoshan_v2_tts(
+        obj: HuoshanStreamTTSParam,
+) -> ResponseSchemaModel[HuoshanStreamTTSResult]:
+    data = await tts_v2_service.submit(obj)
+    return response_base.success(data=data)
+
+
+@router.post(
+    '/tts/stream_v2',
+    summary='提交火山 TTS 2.0 双向流语音合成任务',
+    response_model_by_alias=False,
+)
+async def submit_huoshan_stream_v2_tts(
+        obj: HuoshanStreamTTSParam,
+) -> ResponseSchemaModel[HuoshanStreamTTSResult]:
+    data = await tts_stream_v2_service.submit(obj)
+    return response_base.success(data=data)
+
+
+@router.post(
+    '/tts/v3',
+    summary='提交火山 TTS 3.0 HTTP 单向流语音合成任务',
+    response_model_by_alias=False,
+)
+async def submit_huoshan_v3_tts(
+        obj: HuoshanStreamTTSParam,
+) -> ResponseSchemaModel[HuoshanStreamTTSResult]:
+    data = await tts_v3_service.submit(obj)
+    return response_base.success(data=data)
+
+
+@router.post(
+    '/tts/stream_v3',
+    summary='提交火山 TTS 3.0 双向语音合成流任务',
+    response_model_by_alias=False,
+)
+async def submit_huoshan_stream_v3_tts(
+        obj: HuoshanStreamTTSParam,
+) -> ResponseSchemaModel[HuoshanStreamTTSResult]:
+    data = await tts_stream_v3_service.submit(obj)
     return response_base.success(data=data)
 
 

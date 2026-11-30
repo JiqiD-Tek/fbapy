@@ -193,10 +193,10 @@ def main() -> None:
 
     # 预付费音色：填控制台购买的 SpeakerID，例如 "S_J6luyDOZ1"
     # 后付费音色：speaker_id 固定填 "custom_speaker_id"，并设置 custom_speaker_id
-    speaker_id = "S_bpthyDOZ1"
+    speaker_id = "S_J6luyDOZ1"
     custom_speaker_id = None  # 例如 "bilingual_pax_001"，仅后付费时使用
 
-    audio_path = "audio/唐僧2.mp3"
+    audio_path = "audio/狐狸-Pax.mp3"
     audio_format = "mp3"
 
     # language: 0 = 中文（默认），1 = 英文

@@ -24,9 +24,7 @@ from backend.app.cloud.service.resource.huoshan.config import (
 from backend.app.cloud.service.resource.huoshan.tts.tts_cache import tts_cache
 from backend.common.exception import errors
 from backend.common.log import log
-from backend.common.providers.ali_oss import oss_client
 from backend.core.conf import settings
-from backend.utils.timezone import timezone
 
 PROTOCOL_VERSION = 0b0001
 DEFAULT_HEADER_SIZE = 0b0001
@@ -308,31 +306,6 @@ class TTSStreamService:
                     await ws.close()
                 except Exception as exc:
                     log.error(f'火山语音合成流任务关闭失败：request_id={request_id}，error={exc}')
-
-    @staticmethod
-    async def upload_audio_to_oss(*, request_id: str) -> str:
-        audio_data = await TTSStreamService.get_audio_bytes(request_id=request_id)
-        if not audio_data:
-            raise errors.GatewayError(msg='语音合成缓存未返回音频数据')
-
-        date_path = timezone.now().strftime('%Y%m%d')
-        oss_key = f"cloud/huoshan/tts/{date_path}/{request_id}.mp3"
-        download_url = await oss_client.upload_bytes(key=oss_key, data=audio_data)
-        if not download_url:
-            raise errors.GatewayError(msg='语音合成音频上传 OSS 失败')
-
-        return download_url
-
-    @staticmethod
-    async def get_audio_bytes(*, request_id: str) -> bytes:
-        chunks: list[bytes] = []
-        try:
-            async with tts_cache.stream_audio_generator(request_id=request_id) as stream:
-                async for chunk in stream:
-                    chunks.append(chunk)
-        except ValueError as exc:
-            raise errors.NotFoundError(msg=f'语音合成任务不存在，request_id={request_id}') from exc
-        return b''.join(chunks)
 
     @staticmethod
     async def _send_protocol_message(

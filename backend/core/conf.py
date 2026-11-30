@@ -415,9 +415,12 @@ class Settings(BaseSettings):
     # 火山 TTS
     JS61_BYTES_TTS_APPID: str = ''
     JS61_BYTES_TTS_TOKEN: str = ''
+    JS61_BYTES_TTS3_API_KEY: str = ''
 
     BYTES_TTS_APPID: str = ''
     BYTES_TTS_TOKEN: str = ''
+    BYTES_TTS3_API_KEY: str = ''
+
     BYTES_TTS_STREAM_WS_URL: str = 'wss://openspeech.bytedance.com/api/v3/tts/bidirection'
     BYTES_TTS_STREAM_RESOURCE_ID: str = 'seed-tts-2.0'
     BYTES_TTS_STREAM_AUDIO_FORMAT: str = 'mp3'

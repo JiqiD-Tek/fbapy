@@ -30,6 +30,7 @@ class VoiceProject:
     app_id: str
     access_token: str
     voices: tuple[VoiceProfile, ...] = field(default_factory=tuple)
+    api_key: str = field(default='', repr=False)
 
     def find_voice(self, speaker: str | None) -> VoiceProfile | None:
         speaker_id = _normalize_text(speaker)
@@ -70,12 +71,14 @@ def _build_project(
         app_id: str,
         access_token: str,
         voices: tuple[VoiceProfile, ...],
+        api_key: str = '',
 ) -> VoiceProject:
     return VoiceProject(
         name=name,
         app_id=_normalize_text(app_id),
         access_token=_normalize_text(access_token),
         voices=voices,
+        api_key=_normalize_text(api_key),
     )
 
 
@@ -104,6 +107,7 @@ VOICE_PROJECTS: tuple[VoiceProject, ...] = (
         name=DEFAULT_PROJECT_NAME,
         app_id=settings.BYTES_TTS_APPID,
         access_token=settings.BYTES_TTS_TOKEN,
+        api_key=settings.BYTES_TTS3_API_KEY,
         voices=_build_voice_profiles([
             {'id': 'S_FKcK2x2X1', 'name': '观音'},
             {'id': 'S_xKcK2x2X1', 'name': '孙悟空'},
@@ -124,6 +128,7 @@ VOICE_PROJECTS: tuple[VoiceProject, ...] = (
         name='JS61',
         app_id=settings.JS61_BYTES_TTS_APPID,
         access_token=settings.JS61_BYTES_TTS_TOKEN,
+        api_key=settings.JS61_BYTES_TTS3_API_KEY,
         voices=_build_voice_profiles([
             {'id': 'S_ZaTgyDOZ1', 'name': '西游记旁白'},
             {'id': 'S_jz2iyDOZ1', 'name': '白龙马'},

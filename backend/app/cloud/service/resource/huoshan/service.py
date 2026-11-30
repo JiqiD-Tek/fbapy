@@ -151,7 +151,7 @@ class ScriptAudioBuilder:
                         request_id=token,
                     )
 
-                audio_data = await tts_stream_service.get_audio_bytes(request_id=token)
+                audio_data = await tts_cache.get_audio_bytes(request_id=token)
                 if not audio_data:
                     raise errors.GatewayError(
                         msg=f'玩偶故事剧本台词未返回音频，task_id={result.task_id}，line={index}'

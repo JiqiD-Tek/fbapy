@@ -9,6 +9,7 @@ from cachetools import TTLCache
 from contextlib import asynccontextmanager, suppress
 from typing import AsyncGenerator
 
+from backend.common.exception import errors
 from backend.common.log import log
 
 
@@ -98,6 +99,17 @@ class TTSCache:
             yield _generator()
         finally:
             log.debug(f"音频流生成器关闭，request_id={target_id}")
+
+    async def get_audio_bytes(self, *, request_id: str) -> bytes:
+        """等待音频流结束并读取完整音频，保留缓存以供重复读取。"""
+        chunks: list[bytes] = []
+        try:
+            async with self.stream_audio_generator(request_id=request_id) as stream:
+                async for chunk in stream:
+                    chunks.append(chunk)
+        except ValueError as exc:
+            raise errors.NotFoundError(msg=f'语音合成任务不存在，request_id={request_id}') from exc
+        return b''.join(chunks)
 
     async def append_audio_delta(
             self,
