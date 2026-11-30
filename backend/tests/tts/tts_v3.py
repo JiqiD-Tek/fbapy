@@ -162,7 +162,7 @@ def main():
 if __name__ == "__main__":
     # ==================== 只需要改这里 ====================
     API_KEY = "5aadc376-4432-4462-945a-76d3ea532e4e"  # 必填：default
-    API_KEY = "d7109a24-08ed-456c-8dc9-288367c8b0ca"  # 必填：JS61
+    # API_KEY = "d7109a24-08ed-456c-8dc9-288367c8b0ca"  # 必填：JS61
 
     VOICE_ID = "S_GKcK2x2X1"  # 3.0 音色 ID
     MODEL_ID = "doubao-seed-tts-3.0"

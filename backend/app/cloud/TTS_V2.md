@@ -1,14 +1,14 @@
 # TTS 2.0 语音合成
 
 提交接口：`POST /api/v1/resource/huoshan/tts/v2`。
-请求参数和 `data.request_id` 响应沿用现有 `/tts/stream` 接口，前端只需切换提交路径。
+请求参数和 `data.request_id` 响应沿用双向流接口，前端可选择 HTTP 或 WebSocket 提交路径。
 
 另提供 `POST /api/v1/resource/huoshan/tts/stream_v2`，按照官方 WebSocket demo 的连接和会话流程合成。
 两个新接口使用相同参数、响应和播放接口：
 
-| 提交路径 | 上游协议 |
-| --- | --- |
-| `/tts/v2` | HTTP 单向流 |
+| 提交路径             | 上游协议          |
+|------------------|---------------|
+| `/tts/v2`        | HTTP 单向流      |
 | `/tts/stream_v2` | WebSocket 双向流 |
 
 ```json
@@ -44,7 +44,7 @@ FinishConnection → ConnectionFinished → 关闭 WebSocket
 ```
 
 双向流入口仍一次提交完整 `text`，后端不模拟逐字发送或固定延迟。
-二进制消息的编解码和事件操作位于 `tts/tts_stream_v2.py`；原 `TTSStreamService` 保持原有实现。
+二进制消息的编解码和事件操作位于 `tts/tts_stream_v2.py`。
 
 按音色所属项目使用 `huoshan/config.py` 中的 `api_key`，共用现有的 `BYTES_TTS3_API_KEY`、`JS61_BYTES_TTS3_API_KEY` 环境配置。
 合成异常写入日志并结束音频流，与现有异步提交接口保持一致。

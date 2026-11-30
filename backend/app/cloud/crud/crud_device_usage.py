@@ -9,21 +9,25 @@ from backend.app.cloud.model import DeviceUsage, DeviceUsageEvent
 
 class CRUDDeviceUsage(CRUDPlus[DeviceUsage]):
     async def get(
-            self, db: AsyncSession, *, did: str, usage_date: date,
+            self, db: AsyncSession, *, did: str, usage_type: str, usage_date: date,
     ) -> DeviceUsage | None:
         result = await db.execute(
             select(self.model)
-            .where(self.model.did == did, self.model.usage_date == usage_date)
+            .where(
+                self.model.did == did, self.model.usage_type == usage_type, self.model.usage_date == usage_date,
+            )
             .limit(1)
         )
         return result.scalar_one_or_none()
 
     async def get_for_update(
-            self, db: AsyncSession, *, did: str, usage_date: date,
+            self, db: AsyncSession, *, did: str, usage_type: str, usage_date: date,
     ) -> DeviceUsage | None:
         result = await db.execute(
             select(self.model)
-            .where(self.model.did == did, self.model.usage_date == usage_date)
+            .where(
+                self.model.did == did, self.model.usage_type == usage_type, self.model.usage_date == usage_date,
+            )
             .with_for_update()
             .execution_options(populate_existing=True)
             .limit(1)

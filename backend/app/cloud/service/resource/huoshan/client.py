@@ -141,9 +141,11 @@ class HuoshanLongTextTTSClient:
     """火山长文本语音合成客户端。"""
 
     SUCCESS_CODES = {0, 20000000}
+    SUBMIT_URL = 'https://openspeech.bytedance.com/api/v3/tts/submit'
+    QUERY_URL = 'https://openspeech.bytedance.com/api/v3/tts/query'
 
     def __init__(self, config: HuoshanLongTextTTSConfig) -> None:
-        self._config = config
+        self._config: HuoshanLongTextTTSConfig = config
         self._client = httpx.AsyncClient(timeout=config.timeout)
 
     @property
@@ -159,14 +161,14 @@ class HuoshanLongTextTTSClient:
 
     async def submit(self, *, payload: dict[str, Any], resource_id: str | None = None) -> dict[str, Any]:
         return await self._request_json(
-            url=self._config.submit_url,
+            url=self.SUBMIT_URL,
             body=payload,
             resource_id=resource_id or self._config.resource_id,
         )
 
     async def query(self, *, task_id: str, resource_id: str | None = None) -> dict[str, Any]:
         return await self._request_json(
-            url=self._config.query_url,
+            url=self.QUERY_URL,
             body={'task_id': task_id},
             resource_id=resource_id or self._config.query_resource_id,
         )

@@ -37,7 +37,7 @@ from backend.app.cloud.service.toy_service import toy_service
 from backend.app.cloud.service.resource.song_service import song_service
 from backend.app.cloud.service.resource.script_service import script_service
 from backend.app.cloud.service.resource.huoshan.tts.tts_cache import tts_cache
-from backend.app.cloud.service.resource.huoshan.tts.tts_stream import tts_stream_service
+from backend.app.cloud.service.resource.huoshan.tts.tts_stream_v2 import tts_stream_v2_service
 from backend.common.exception import errors
 from backend.common.log import log
 from backend.common.providers.ali_oss import oss_client
@@ -69,6 +69,9 @@ if TYPE_CHECKING:
     from backend.app.cloud.model import Song
 
 STORY_AUDIO_FORMAT = 'mp3'
+STORY_TTS_REQUEST_TIMEOUT_SECONDS = 60.0  # 长文本合成单次 HTTP 请求超时。
+STORY_SYNTHESIS_QUERY_INTERVAL_SECONDS = 2.0  # 长文本合成任务轮询间隔。
+STORY_SYNTHESIS_TIMEOUT_SECONDS = 900  # 长文本合成等待上限及故事任务缓存时长。
 STORY_TASK_STATUS_PENDING = 0
 STORY_TASK_STATUS_PROCESSING = 1
 STORY_TASK_STATUS_COMPLETED = 2
@@ -140,7 +143,7 @@ class ScriptAudioBuilder:
                     raise errors.GatewayError(msg=f'缺少玩偶信息，toy_id={line.toy_id}')
 
                 if not line.tts_status:
-                    await tts_stream_service.query_and_wait(
+                    await tts_stream_v2_service.query_and_wait(
                         obj=HuoshanStreamTTSParam(
                             text=line.text,
                             speaker=toy.speaker,
@@ -282,23 +285,19 @@ class HuoshanVoiceService:
             resource_id: str | None = None,
     ) -> HuoshanLongTextTTSConfig:
         project = get_voice_project_for_speaker(speaker)
+        voice_profile = get_voice_profile(speaker)
         resolved_resource_id = (
                 cls._normalize_text(resource_id)
-                or settings.BYTES_TTS_LONG_RESOURCE_ID.strip()
+                or cls._normalize_text(voice_profile.resource_id if voice_profile else None)
                 or CLONE_VOICE_RESOURCE_ID_V2
         )
-        query_resource_id = (
-                settings.BYTES_TTS_LONG_QUERY_RESOURCE_ID.strip()
-                or HuoshanLongTextTTSClient.infer_query_resource_id(resolved_resource_id)
-        )
+        query_resource_id = HuoshanLongTextTTSClient.infer_query_resource_id(resolved_resource_id)
         return HuoshanLongTextTTSConfig(
             app_id=project.app_id,
             access_key=project.access_token,
             resource_id=resolved_resource_id,
             query_resource_id=query_resource_id,
-            submit_url=settings.BYTES_TTS_LONG_SUBMIT_URL,
-            query_url=settings.BYTES_TTS_LONG_QUERY_URL,
-            timeout=settings.BYTES_TTS_LONG_TIMEOUT_SECONDS,
+            timeout=STORY_TTS_REQUEST_TIMEOUT_SECONDS,
         )
 
     @classmethod
@@ -584,7 +583,7 @@ class HuoshanVoiceService:
 
     @staticmethod
     def _story_task_ttl_seconds() -> int:
-        return int(settings.BYTES_TTS_LONG_QUERY_TIMEOUT_SECONDS)
+        return STORY_SYNTHESIS_TIMEOUT_SECONDS
 
     @classmethod
     async def _save_story_synthesis_task_result(cls, result: HuoshanStorySynthesisResult) -> None:
@@ -936,7 +935,7 @@ class HuoshanVoiceService:
                 speech_rate=toy.speech_rate or 0,
                 loudness_rate=toy.loudness_rate or 0,
             )
-            await tts_stream_service.query(obj=obj, request_id=request_id)
+            await tts_stream_v2_service.query(obj=obj, request_id=request_id)
 
     # 玩偶剧本音频与平台剧本保存
 
@@ -1020,7 +1019,7 @@ class HuoshanVoiceService:
     async def _process_story_synthesis(self, task_id: str) -> HuoshanStorySynthesisResult:
         result = await self._get_story_synthesis_task_result(task_id)
         client = self._create_story_client(result.speaker, resource_id=result.resource_id)
-        deadline = monotonic() + settings.BYTES_TTS_LONG_QUERY_TIMEOUT_SECONDS
+        deadline = monotonic() + STORY_SYNTHESIS_TIMEOUT_SECONDS
         try:
             while True:
                 query_response = await client.query(task_id=task_id)
@@ -1056,7 +1055,7 @@ class HuoshanVoiceService:
                     }, deep=True)
                     await self._save_story_synthesis_task_result(result)
                     return result
-                await asyncio.sleep(settings.BYTES_TTS_LONG_QUERY_INTERVAL_SECONDS)
+                await asyncio.sleep(STORY_SYNTHESIS_QUERY_INTERVAL_SECONDS)
         except HuoshanTTSError as exc:
             log.error(f'火山故事合成查询失败：task_id={task_id}，error={exc!r}')
             result = result.model_copy(update={

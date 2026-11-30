@@ -24,7 +24,6 @@ from backend.app.cloud.schema.user import DeviceAuthParam
 from backend.app.cloud.service.resource.huoshan.config import list_public_voices
 from backend.app.cloud.service.resource.huoshan.service import huoshan_voice_service
 from backend.app.cloud.service.resource.huoshan.tts.tts_cache import tts_cache
-from backend.app.cloud.service.resource.huoshan.tts.tts_stream import tts_stream_service
 from backend.app.cloud.service.resource.huoshan.tts.tts_stream_v2 import tts_stream_v2_service
 from backend.app.cloud.service.resource.huoshan.tts.tts_stream_v3 import tts_stream_v3_service
 from backend.app.cloud.service.resource.huoshan.tts.tts_v2 import tts_v2_service
@@ -132,19 +131,6 @@ async def get_huoshan_story_synthesis(
         task_id: str = Path(description='火山任务 ID'),
 ) -> ResponseSchemaModel[HuoshanStorySynthesisResult]:
     data = await huoshan_voice_service.get_story_synthesis(task_id=task_id)
-    return response_base.success(data=data)
-
-
-# ---------------- 火山 TTS 语音合成部分 ----------------
-@router.post(
-    '/tts/stream',
-    summary='提交火山 TTS 2.0 双向语音合成流任务',
-    response_model_by_alias=False,
-)
-async def submit_huoshan_stream_tts(
-        obj: HuoshanStreamTTSParam,
-) -> ResponseSchemaModel[HuoshanStreamTTSResult]:
-    data = await tts_stream_service.submit(obj)
     return response_base.success(data=data)
 
 

@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,29 +50,41 @@ class UsageCalculator:
 
 class DeviceUsageService:
     @staticmethod
-    async def get_daily_usage(
+    def get_period_start(usage_date: date) -> date:
+        """按配置计算周期起始日，周统计以服务端时区的周一开始。"""
+        if settings.DEVICE_USAGE_TYPE == 'WEEK':
+            return usage_date - timedelta(days=usage_date.weekday())
+        return usage_date
+
+    @staticmethod
+    async def get_usage(
             *, db: AsyncSession, did: str, usage_date: date | None = None,
     ) -> DeviceUsage | None:
-        return await device_usage_dao.get(db, did=did, usage_date=usage_date or timezone.now().date())
+        period_start = DeviceUsageService.get_period_start(usage_date or timezone.now().date())
+        return await device_usage_dao.get(
+            db, did=did, usage_type=settings.DEVICE_USAGE_TYPE, usage_date=period_start,
+        )
 
     @staticmethod
     def build_quota_result(*, did: str, usage_date: date, usage: DeviceUsage | None) -> dict[str, object]:
         quantity = int(usage.quantity if usage is not None else 0)
-        daily_quota = settings.DEVICE_DAILY_AI_QUOTA
+        quota = settings.DEVICE_AI_QUOTA
         return {
             'did': did,
-            'usage_date': usage_date,
-            'daily_quota': daily_quota,
+            'usage_type': settings.DEVICE_USAGE_TYPE,
+            'usage_date': DeviceUsageService.get_period_start(usage_date),
+            'quota': quota,
             'quantity': quantity,
-            'remaining_quantity': max(daily_quota - quantity, 0) if daily_quota is not None else None,
+            'remaining_quantity': max(quota - quantity, 0) if quota is not None else None,
         }
 
     @staticmethod
     async def ensure_quota_available(*, db: AsyncSession, did: str) -> None:
-        usage = await DeviceUsageService.get_daily_usage(db=db, did=did)
-        quota = settings.DEVICE_DAILY_AI_QUOTA
+        usage = await DeviceUsageService.get_usage(db=db, did=did)
+        quota = settings.DEVICE_AI_QUOTA
         if quota is not None and (usage.quantity if usage else 0) >= quota:
-            raise errors.RequestError(msg='当日 AI 使用额度已用完')
+            period_name = '本周' if settings.DEVICE_USAGE_TYPE == 'WEEK' else '当日'
+            raise errors.RequestError(msg=f'{period_name} AI 使用额度已用完')
 
     @staticmethod
     async def record_usage(
@@ -109,6 +121,8 @@ class DeviceUsageService:
         if quantity < 0:
             raise ValueError('使用量不能为负数')
         usage_date = usage_date or timezone.now().date()
+        usage_type = settings.DEVICE_USAGE_TYPE
+        period_start = DeviceUsageService.get_period_start(usage_date)
         # 唯一约束和保存点保证并发重试只记录一次，不回滚调用方的外层事务。
         try:
             async with db.begin_nested():
@@ -128,18 +142,20 @@ class DeviceUsageService:
                 return False
             raise
 
-        usage = await device_usage_dao.get(db, did=did, usage_date=usage_date)
+        usage = await device_usage_dao.get(db, did=did, usage_type=usage_type, usage_date=period_start)
         if usage is None:
             try:
                 async with db.begin_nested():
-                    usage = DeviceUsage(did=did, usage_date=usage_date)
+                    usage = DeviceUsage(did=did, usage_type=usage_type, usage_date=period_start)
                     db.add(usage)
                     await db.flush()
             except IntegrityError:
-                usage = await device_usage_dao.get_for_update(db, did=did, usage_date=usage_date)
+                usage = await device_usage_dao.get_for_update(
+                    db, did=did, usage_type=usage_type, usage_date=period_start,
+                )
                 if usage is None:
                     raise
-        usage = await device_usage_dao.get_for_update(db, did=did, usage_date=usage_date)
+        usage = await device_usage_dao.get_for_update(db, did=did, usage_type=usage_type, usage_date=period_start)
         assert usage is not None
         # 已完成的消耗如实记账；额度耗尽后由调用方停止新请求，不能丢弃超出部分。
         usage.quantity += quantity

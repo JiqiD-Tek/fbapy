@@ -22,12 +22,12 @@ class Settings(BaseSettings):
 
     @classmethod
     def settings_customise_sources(
-        cls,
-        settings_cls: type[BaseSettings],
-        init_settings: PydanticBaseSettingsSource,
-        env_settings: PydanticBaseSettingsSource,
-        dotenv_settings: PydanticBaseSettingsSource,
-        file_secret_settings: PydanticBaseSettingsSource,
+            cls,
+            settings_cls: type[BaseSettings],
+            init_settings: PydanticBaseSettingsSource,
+            env_settings: PydanticBaseSettingsSource,
+            dotenv_settings: PydanticBaseSettingsSource,
+            file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         """自定义配置源优先级"""
         return env_settings, dotenv_settings, PluginSettingsSource(settings_cls)
@@ -59,8 +59,10 @@ class Settings(BaseSettings):
     DATABASE_CHARSET: str = 'utf8mb4'
     DATABASE_PK_MODE: Literal['autoincrement', 'snowflake'] = 'autoincrement'
 
-    # 设备每日共享 AI 额度；1 元成本对应 100 万用量单位，None 表示不限制
-    DEVICE_DAILY_AI_QUOTA: int | None = Field(None, ge=0)
+    # 设备共享 AI 额度周期：DAY 按日，WEEK 按自然周（周一开始）。
+    DEVICE_USAGE_TYPE: Literal['DAY', 'WEEK'] = 'DAY'
+    # 每个周期的共享 AI 额度；1 元成本对应 100 万用量单位，None 表示不限制。
+    DEVICE_AI_QUOTA: int | None = Field(None, ge=0)
 
     # .env Redis
     REDIS_HOST: str
@@ -421,22 +423,10 @@ class Settings(BaseSettings):
     BYTES_TTS_TOKEN: str = ''
     BYTES_TTS3_API_KEY: str = ''
 
-    BYTES_TTS_STREAM_WS_URL: str = 'wss://openspeech.bytedance.com/api/v3/tts/bidirection'
-    BYTES_TTS_STREAM_RESOURCE_ID: str = 'seed-tts-2.0'
-    BYTES_TTS_STREAM_AUDIO_FORMAT: str = 'mp3'
-    BYTES_TTS_LONG_RESOURCE_ID: str = 'seed-icl-2.0'
-    BYTES_TTS_LONG_QUERY_RESOURCE_ID: str = ''
-    BYTES_TTS_LONG_SUBMIT_URL: str = 'https://openspeech.bytedance.com/api/v3/tts/submit'
-    BYTES_TTS_LONG_QUERY_URL: str = 'https://openspeech.bytedance.com/api/v3/tts/query'
-    BYTES_TTS_LONG_TIMEOUT_SECONDS: float = 60.0
-    BYTES_TTS_LONG_QUERY_INTERVAL_SECONDS: float = 2.0
-    BYTES_TTS_LONG_QUERY_TIMEOUT_SECONDS: float = 900.0
-
     # 火山 ASR
     BYTES_ASR_APPID: str = ''
     BYTES_ASR_TOKEN: str = ''
     BYTES_ASR_CLUSTER: str = ''
-    BYTES_ASR_STREAM_WS_URL: str = 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel'
 
     # 火山 OpenAPI
     BYTES_OPENAPI_ACCESS_KEY: str = ''

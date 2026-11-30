@@ -67,18 +67,18 @@ async def create_device_turn_chat(
     return response_base.success()
 
 
-@router.get('/usage', summary='查询设备每日 AI 使用额度', dependencies=[DependsDeviceAuth])
+@router.get('/usage', summary='查询设备当前周期 AI 使用额度', dependencies=[DependsDeviceAuth])
 async def get_device_usage(
         db: CurrentSession,
         auth_ctx: DeviceAuthParam = DependsDeviceAuth,
 ) -> ResponseSchemaModel[DeviceUsageQuotaResult]:
     usage_date = timezone.now().date()
-    usage = await device_usage_service.get_daily_usage(db=db, did=auth_ctx.did, usage_date=usage_date)
+    usage = await device_usage_service.get_usage(db=db, did=auth_ctx.did, usage_date=usage_date)
     data = device_usage_service.build_quota_result(did=auth_ctx.did, usage_date=usage_date, usage=usage)
     return response_base.success(data=DeviceUsageQuotaResult.model_validate(data))
 
 
-@router.post('/usage', summary='更新设备每日 AI 使用额度', dependencies=[DependsDeviceAuth])
+@router.post('/usage', summary='更新设备当前周期 AI 使用额度', dependencies=[DependsDeviceAuth])
 async def update_device_usage(
         db: CurrentSessionTransaction,
         obj: UpdateDeviceUsageParam,
@@ -92,7 +92,7 @@ async def update_device_usage(
         tts_characters=obj.tts_characters,
         usage_date=usage_date,
     )
-    usage = await device_usage_service.get_daily_usage(db=db, did=auth_ctx.did, usage_date=usage_date)
+    usage = await device_usage_service.get_usage(db=db, did=auth_ctx.did, usage_date=usage_date)
     data = device_usage_service.build_quota_result(
         did=auth_ctx.did,
         usage_date=usage_date,

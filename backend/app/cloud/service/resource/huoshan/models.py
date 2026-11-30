@@ -25,6 +25,4 @@ class HuoshanLongTextTTSConfig:
     access_key: str
     resource_id: str
     query_resource_id: str
-    submit_url: str
-    query_url: str
     timeout: float

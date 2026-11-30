@@ -1,6 +1,6 @@
 # TTS 3.0 文本转语音
 
-前端只需将提交路径 `/tts/stream` 切换为 `/tts/v3`，请求参数和响应格式沿用原接口。
+前端可选择 `/tts/v3` 或 `/tts/stream_v3` 提交，参数和响应格式一致。
 
 另提供 `/tts/stream_v3`，通过上游 WebSocket `streaming-input` 协议合成，支持同样的标签文本。
 

@@ -1,5 +1,5 @@
 # -*- coding: UTF-8 -*-
-"""设备每日使用量和幂等事件模型。"""
+"""设备周期使用量和幂等事件模型。"""
 
 from datetime import date
 
@@ -10,19 +10,22 @@ from backend.common.model import Base, id_key
 
 
 class DeviceUsage(Base):
-    """设备每日 AI 使用量汇总。"""
+    """设备按日或按周的 AI 使用量汇总。"""
 
     __tablename__ = 'u_device_usage'
     __table_args__ = (
-        sa.UniqueConstraint('did', 'usage_date', name='uq_device_usage_did_date'),
+        sa.UniqueConstraint('did', 'usage_type', 'usage_date', name='uq_device_usage_did_type_date'),
         sa.Index('idx_device_usage_date', 'usage_date'),
-        {'comment': '设备每日 AI 使用量汇总'},
+        {'comment': '设备周期 AI 使用量汇总'},
     )
 
     id: Mapped[id_key] = mapped_column(init=False)
     did: Mapped[str] = mapped_column(sa.String(64), comment='设备 DID')
-    usage_date: Mapped[date] = mapped_column(sa.Date, comment='业务日期')
-    quantity: Mapped[int] = mapped_column(sa.BigInteger, default=0, comment='当日累计使用量，统一用量单位')
+    usage_date: Mapped[date] = mapped_column(sa.Date, comment='周期起始日期，按周统计时为周一')
+    usage_type: Mapped[str] = mapped_column(
+        sa.String(8), default='DAY', server_default='DAY', comment='统计类型：DAY 按日，WEEK 按周',
+    )
+    quantity: Mapped[int] = mapped_column(sa.BigInteger, default=0, comment='当前周期累计使用量，统一用量单位')
 
 
 class DeviceUsageEvent(Base):

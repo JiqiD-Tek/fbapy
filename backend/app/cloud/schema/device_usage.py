@@ -6,6 +6,7 @@ from pydantic import ConfigDict, Field, StringConstraints, model_validator
 from backend.common.schema import SchemaBase
 
 DeviceUsageEventType = Literal['CHAT', 'STORY']
+DeviceUsageType = Literal['DAY', 'WEEK']
 
 
 class UpdateDeviceUsageParam(SchemaBase):
@@ -19,7 +20,7 @@ class UpdateDeviceUsageParam(SchemaBase):
     )
     asr_seconds: int = Field(ge=0, description='语音识别时长，单位秒；故事创作上报 0')
     asr_characters: int = Field(ge=0, description='识别文本字符数，用于估算大模型输入量；故事完成时上报故事要求文本字符数')
-    tts_characters: int = Field(ge=0, description='本次合成字符数；对话同时估算大模型输出，故事仅计算 TTS')
+    tts_characters: int = Field(ge=0, description='本次合成字符数，同时估算大模型输出量')
 
     @model_validator(mode='after')
     def validate_usage(self) -> 'UpdateDeviceUsageParam':
@@ -29,10 +30,11 @@ class UpdateDeviceUsageParam(SchemaBase):
 
 
 class DeviceUsageQuotaResult(SchemaBase):
-    """设备当天共享额度和累计使用量。"""
+    """设备当前统计周期的共享额度和累计使用量。"""
 
     did: str = Field(description='设备 DID')
-    usage_date: date = Field(description='业务日期')
-    daily_quota: int | None = Field(ge=0, description='每日共享额度，NULL 表示不限制')
-    quantity: int = Field(ge=0, description='当天累计使用量，统一用量单位')
-    remaining_quantity: int | None = Field(ge=0, description='当天剩余使用量，NULL 表示不限制')
+    usage_type: DeviceUsageType = Field(description='统计类型：DAY 按日，WEEK 按周')
+    usage_date: date = Field(description='当前周期起始日期，按周统计时为周一')
+    quota: int | None = Field(ge=0, description='每个统计周期的共享额度，NULL 表示不限制')
+    quantity: int = Field(ge=0, description='当前周期累计使用量，统一用量单位')
+    remaining_quantity: int | None = Field(ge=0, description='当前周期剩余使用量，NULL 表示不限制')
