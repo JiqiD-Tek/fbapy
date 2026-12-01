@@ -9,11 +9,12 @@ from typing import Any, Literal
 from backend.core.conf import settings
 
 DEFAULT_PROJECT_NAME = 'default'
-CLONE_VOICE_RESOURCE_ID_V2 = 'seed-icl-2.0'
+VoiceSource = Literal['clone', 'public']
+# 公共
 PUBLIC_VOICE_RESOURCE_ID_V1 = 'seed-tts-1.0'
 PUBLIC_VOICE_RESOURCE_ID_V2 = 'seed-tts-2.0'
-PUBLIC_VOICE_PROJECT_NAME = DEFAULT_PROJECT_NAME
-VoiceSource = Literal['clone', 'public']
+# 复刻
+CLONE_VOICE_RESOURCE_ID_V2 = 'seed-icl-2.0'
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,7 +86,7 @@ def _build_project(
 PUBLIC_VOICES_V1 = _build_voice_profiles([
     {'id': 'en_male_corey_emo_v2_mars_bigtts', 'name': 'Corey'},
     {'id': 'zh_male_shaonianzixin_moon_bigtts', 'name': 'Brayan'},
-    # {'id': 'ICL_zh_male_youmoshushu_tob', 'name': '幽默叔叔'},
+    {'id': 'zh_male_tiancaitongsheng_mars_bigtts', 'name': '天才童声'},
 ],
     source='public',
     resource_id=PUBLIC_VOICE_RESOURCE_ID_V1,
@@ -94,6 +95,7 @@ PUBLIC_VOICES_V2 = _build_voice_profiles([
     {'id': 'en_female_stokie_uranus_bigtts', 'name': 'Stokie'},
     {'id': 'zh_female_xiaohe_uranus_bigtts', 'name': '小何 2.0'},
     {'id': 'zh_female_linjianvhai_uranus_bigtts', 'name': '邻家女孩 2.0'},
+    {'id': 'zh_male_tiancaitongsheng_uranus_bigtts', 'name': '天才童声2.0'},
 ],
     source='public',
     resource_id=PUBLIC_VOICE_RESOURCE_ID_V2,
@@ -121,7 +123,7 @@ VOICE_PROJECTS: tuple[VoiceProject, ...] = (
             {'id': 'S_DKcK2x2X1', 'name': '狐狸-Pax3'},
 
             {'id': 'S_BKcK2x2X1', 'name': '珍棒'},
-            
+
         ]),
     ),
     _build_project(
@@ -185,7 +187,7 @@ def get_voice_project_for_speaker(speaker: str | None = None) -> VoiceProject:
         return get_voice_project(DEFAULT_PROJECT_NAME)
 
     if get_public_voice(speaker_id) is not None:
-        return get_voice_project(PUBLIC_VOICE_PROJECT_NAME)
+        return get_voice_project(DEFAULT_PROJECT_NAME)
 
     for project in VOICE_PROJECTS:
         if project.find_voice(speaker_id) is not None:
