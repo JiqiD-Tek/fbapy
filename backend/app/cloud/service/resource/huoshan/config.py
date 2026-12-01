@@ -92,10 +92,10 @@ PUBLIC_VOICES_V1 = _build_voice_profiles([
     resource_id=PUBLIC_VOICE_RESOURCE_ID_V1,
 )
 PUBLIC_VOICES_V2 = _build_voice_profiles([
-    {'id': 'en_female_stokie_uranus_bigtts', 'name': 'Stokie'},
+    {'id': 'en_female_stokie_uranus_bigtts', 'name': 'Stokie 2.0'},
     {'id': 'zh_female_xiaohe_uranus_bigtts', 'name': '小何 2.0'},
     {'id': 'zh_female_linjianvhai_uranus_bigtts', 'name': '邻家女孩 2.0'},
-    {'id': 'zh_male_tiancaitongsheng_uranus_bigtts', 'name': '天才童声2.0'},
+    {'id': 'zh_male_tiancaitongsheng_uranus_bigtts', 'name': '天才童声 2.0'},
 ],
     source='public',
     resource_id=PUBLIC_VOICE_RESOURCE_ID_V2,
@@ -141,10 +141,9 @@ VOICE_PROJECTS: tuple[VoiceProject, ...] = (
             {'id': 'S_7tAjyDOZ1', 'name': '旁大白2'},
             {'id': 'S_J6luyDOZ1', 'name': '狐狸-Pax'},
             {'id': 'S_fz5jyDOZ1', 'name': '狐狸-Pax2'},
+            {'id': 'S_xgPpyDOZ1', 'name': '狐狸-Pax4'},
             {'id': 'S_r5toyDOZ1', 'name': '绵羊-绵绵'},
             {'id': 'S_7V2ryDOZ1', 'name': '海豹-卡卡'},
-
-            {'id': 'S_xgPpyDOZ1', 'name': '鼋宝'},
 
         ]),
     ),

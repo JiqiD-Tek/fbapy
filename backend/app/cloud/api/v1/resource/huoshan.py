@@ -26,6 +26,7 @@ from backend.app.cloud.service.resource.huoshan.service import huoshan_voice_ser
 from backend.app.cloud.service.resource.huoshan.tts.tts_cache import tts_cache
 from backend.app.cloud.service.resource.huoshan.tts.tts_stream_v2 import tts_stream_v2_service
 from backend.app.cloud.service.resource.huoshan.tts.tts_stream_v3 import tts_stream_v3_service
+from backend.app.cloud.service.resource.huoshan.tts.tts_stream_v1 import tts_stream_v1_service
 from backend.app.cloud.service.resource.huoshan.tts.tts_v1 import tts_v1_service
 from backend.app.cloud.service.resource.huoshan.tts.tts_v2 import tts_v2_service
 from backend.app.cloud.service.resource.huoshan.tts.tts_v3 import tts_v3_service
@@ -144,6 +145,18 @@ async def submit_huoshan_v1_tts(
         obj: HuoshanStreamTTSParam,
 ) -> ResponseSchemaModel[HuoshanStreamTTSResult]:
     data = await tts_v1_service.submit(obj)
+    return response_base.success(data=data)
+
+
+@router.post(
+    '/tts/stream_v1',
+    summary='提交火山 TTS 1.0 WebSocket 单向流语音合成任务',
+    response_model_by_alias=False,
+)
+async def submit_huoshan_stream_v1_tts(
+        obj: HuoshanStreamTTSParam,
+) -> ResponseSchemaModel[HuoshanStreamTTSResult]:
+    data = await tts_stream_v1_service.submit(obj)
     return response_base.success(data=data)
 
 

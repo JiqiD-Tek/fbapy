@@ -189,14 +189,14 @@ def synthesize(
 def main() -> None:
     # ---- 调试参数，全部集中在这里 ----
     api_key = "5aadc376-4432-4462-945a-76d3ea532e4e"
-    # api_key = "d7109a24-08ed-456c-8dc9-288367c8b0ca"  # JS61
+    api_key = "d7109a24-08ed-456c-8dc9-288367c8b0ca"  # JS61
 
     # 预付费音色：填控制台购买的 SpeakerID，例如 "S_J6luyDOZ1"
     # 后付费音色：speaker_id 固定填 "custom_speaker_id"，并设置 custom_speaker_id
-    speaker_id = "S_DKcK2x2X1"
+    speaker_id = "S_xgPpyDOZ1"
     custom_speaker_id = None  # 例如 "bilingual_pax_001"，仅后付费时使用
 
-    audio_path = "audio/狐狸-Pax3.mp3"
+    audio_path = "audio/狐狸-Pax4.mp3"
     audio_format = "mp3"
 
     # language: 0 = 中文（默认），1 = 英文
