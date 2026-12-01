@@ -18,7 +18,6 @@ from backend.common.exception import errors
 from backend.common.log import log
 
 
-WS_URL = 'wss://openspeech.bytedance.com/api/v1/tts/ws_binary'
 PROTOCOL_VERSION = 1
 HEADER_SIZE = 1
 FULL_CLIENT_REQUEST = 1
@@ -74,13 +73,17 @@ def _read_frame(frame: bytes) -> tuple[int, int, bytes, int | None]:
 class TTSStreamV1Service(TTSV1Service):
     """复用 V1 的项目凭证和请求校验，改用 WebSocket 流式返回音频。"""
 
+    URL = 'wss://openspeech.bytedance.com/api/v1/tts/ws_binary'
+
+    @classmethod
     async def _run_task(
-            self, *, obj: HuoshanStreamTTSParam, speaker: str, app_id: str,
+            cls,
+            *, obj: HuoshanStreamTTSParam, speaker: str, app_id: str,
             access_token: str, request_id: str,
     ) -> None:
         websocket: Any | None = None
         try:
-            payload = self._build_payload(
+            payload = cls._build_payload(
                 obj=obj,
                 speaker=speaker,
                 app_id=app_id,
@@ -90,7 +93,7 @@ class TTSStreamV1Service(TTSV1Service):
             payload['request']['operation'] = 'submit'
             payload['request']['reqid'] = str(uuid.uuid4())
             websocket = await websockets.connect(
-                WS_URL,
+                cls.URL,
                 additional_headers={'Authorization': f'Bearer;{access_token}'},
                 max_size=10 * 1024 * 1024,
             )

@@ -5,8 +5,9 @@ import asyncio
 import base64
 import uuid
 
+import httpx
+
 from backend.app.cloud.schema.resource.huoshan import HuoshanStreamTTSParam, HuoshanStreamTTSResult
-from backend.app.cloud.service.resource.huoshan.client import HuoshanTTSV1Client
 from backend.app.cloud.service.resource.huoshan.config import (
     PUBLIC_VOICE_RESOURCE_ID_V1,
     get_voice_project_for_speaker,
@@ -20,6 +21,7 @@ class TTSV1Service:
     """调用旧版 `/api/v1/tts` 接口并把完整音频写入统一缓存。"""
 
     SUCCESS_CODES = {0, 3000}
+    URL = 'https://openspeech.bytedance.com/api/v1/tts'
 
     def __init__(self) -> None:
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -116,8 +118,22 @@ class TTSV1Service:
                 request_id=request_id,
                 access_token=access_token,
             )
-            async with HuoshanTTSV1Client(access_token=access_token, timeout=60.0) as client:
-                event = await client.synthesize(payload=payload)
+            headers = {
+                'Authorization': f'Bearer;{access_token}',
+                'Content-Type': 'application/json',
+            }
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                response = await client.post(cls.URL, headers=headers, json=payload)
+                try:
+                    response.raise_for_status()
+                except httpx.HTTPStatusError as exc:
+                    raise errors.GatewayError(
+                        msg=f'火山 TTS 1.0 请求失败：HTTP {response.status_code}，响应={response.text[:500]}',
+                    ) from exc
+                try:
+                    event = response.json()
+                except ValueError as exc:
+                    raise errors.GatewayError(msg='火山 TTS 1.0 返回了无效 JSON') from exc
 
             code = int((event or {}).get('code', -1))
             if code not in cls.SUCCESS_CODES:

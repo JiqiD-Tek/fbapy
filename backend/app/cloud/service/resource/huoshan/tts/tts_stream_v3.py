@@ -19,11 +19,14 @@ from backend.common.log import log
 class TTSStreamV3Service(TTSV3Service):
     """复用 TTS 3.0 的提交、项目凭证和缓存，只替换上游合成协议。"""
 
-    @staticmethod
+    URL = 'wss://voice.cn-beijing.volces.com/api/v3/text-to-speech/{speaker}/streaming-input'
+
+    @classmethod
     async def _run_stream_task(
+            cls,
             *, obj: HuoshanStreamTTSParam, speaker: str, api_key: str, request_id: str,
     ) -> None:
-        url = f'wss://voice.cn-beijing.volces.com/api/v3/text-to-speech/{quote(speaker, safe="")}/streaming-input'
+        url = cls.URL.format(speaker=quote(speaker, safe=''))
         received_audio = False
         try:
             async with websockets.connect(

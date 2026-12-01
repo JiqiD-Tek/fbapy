@@ -15,6 +15,8 @@ from backend.common.log import log
 
 
 class TTSV2Service:
+    URL = 'https://openspeech.bytedance.com/api/v3/tts/unidirectional'
+
     def __init__(self) -> None:
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
@@ -56,8 +58,9 @@ class TTSV2Service:
         await self._tasks[result.request_id]
         return result
 
-    @staticmethod
+    @classmethod
     async def _run_stream_task(
+            cls,
             *, obj: HuoshanStreamTTSParam, speaker: str, api_key: str, request_id: str,
     ) -> None:
         headers = {
@@ -88,7 +91,7 @@ class TTSV2Service:
         try:
             async with httpx.AsyncClient(timeout=60.0) as client:
                 async with client.stream(
-                    'POST', 'https://openspeech.bytedance.com/api/v3/tts/unidirectional',
+                    'POST', cls.URL,
                     headers=headers, json=payload,
                 ) as response:
                     response.raise_for_status()

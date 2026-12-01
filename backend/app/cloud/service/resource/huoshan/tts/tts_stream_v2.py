@@ -144,8 +144,11 @@ async def wait_for_event(
 class TTSStreamV2Service(TTSV2Service):
     """复用 TTS 2.0 的任务提交和项目配置，使用独立的双向流协议。"""
 
-    @staticmethod
+    URL = 'wss://openspeech.bytedance.com/api/v3/tts/bidirection'
+
+    @classmethod
     async def _run_stream_task(
+            cls,
             *, obj: HuoshanStreamTTSParam, speaker: str, api_key: str, request_id: str,
     ) -> None:
         headers = {
@@ -164,7 +167,7 @@ class TTSStreamV2Service(TTSV2Service):
         received_audio = False
         try:
             async with websockets.connect(
-                'wss://openspeech.bytedance.com/api/v3/tts/bidirection',
+                cls.URL,
                 additional_headers=headers, max_size=10 * 1024 * 1024, open_timeout=30,
             ) as websocket:
                 connection_started = False

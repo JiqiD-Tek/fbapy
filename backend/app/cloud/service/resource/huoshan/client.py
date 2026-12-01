@@ -141,8 +141,9 @@ class HuoshanLongTextTTSClient:
     """火山长文本语音合成客户端。"""
 
     SUCCESS_CODES = {0, 20000000}
-    SUBMIT_URL = 'https://openspeech.bytedance.com/api/v3/tts/submit'
-    QUERY_URL = 'https://openspeech.bytedance.com/api/v3/tts/query'
+    URL = 'https://openspeech.bytedance.com/api/v3/tts'
+    SUBMIT_URL = f'{URL}/submit'
+    QUERY_URL = f'{URL}/query'
 
     def __init__(self, config: HuoshanLongTextTTSConfig) -> None:
         self._config: HuoshanLongTextTTSConfig = config
@@ -254,74 +255,3 @@ class HuoshanLongTextTTSClient:
             return 'volc.service_type.10029'
         return resource_id
 
-
-class HuoshanTTSV1Client:
-    """火山 TTS 1.0 HTTP 非流式客户端。
-
-    V1 使用 ``Authorization: Bearer;token``，协议与 V3 长文本接口不同，
-    因此单独封装传输层，避免把协议差异泄漏到 TTS service。
-    """
-
-    URL = 'https://openspeech.bytedance.com/api/v1/tts'
-
-    def __init__(self, *, access_token: str, timeout: float = 60.0) -> None:
-        self._access_token = access_token
-        self._client = httpx.AsyncClient(timeout=timeout)
-
-    async def __aenter__(self) -> 'HuoshanTTSV1Client':
-        return self
-
-    async def __aexit__(self, exc_type: Any, exc_value: Any, traceback: Any) -> None:
-        await self.close()
-
-    async def close(self) -> None:
-        await self._client.aclose()
-
-    async def synthesize(self, *, payload: dict[str, Any]) -> dict[str, Any]:
-        headers = {
-            'Authorization': f'Bearer;{self._access_token}',
-            'Content-Type': 'application/json',
-        }
-        try:
-            response = await self._client.post(self.URL, headers=headers, json=payload)
-            response.raise_for_status()
-        except httpx.TimeoutException as exc:
-            raise HuoshanTTSError(
-                status_code=504,
-                code=type(exc).__name__,
-                message=f'火山 TTS 1.0 请求超时：{exc}',
-            ) from exc
-        except httpx.HTTPStatusError as exc:
-            raise HuoshanTTSError(
-                status_code=exc.response.status_code,
-                code=str(exc.response.status_code),
-                message=f'火山 TTS 1.0 请求失败：HTTP {exc.response.status_code}',
-                payload=exc.response.text,
-                request_id=_get_huoshan_request_id(exc.response.headers),
-            ) from exc
-        except httpx.RequestError as exc:
-            raise HuoshanTTSError(
-                status_code=502,
-                code='RequestError',
-                message=f'火山 TTS 1.0 请求失败：{exc}',
-            ) from exc
-
-        try:
-            data = response.json()
-        except ValueError as exc:
-            raise HuoshanTTSError(
-                status_code=response.status_code,
-                code='InvalidResponse',
-                message='火山 TTS 1.0 返回了无效 JSON',
-                payload=response.text,
-                request_id=_get_huoshan_request_id(response.headers),
-            ) from exc
-        if not isinstance(data, dict):
-            raise HuoshanTTSError(
-                status_code=response.status_code,
-                code='InvalidResponse',
-                message='火山 TTS 1.0 返回了非对象 JSON',
-                payload=data,
-                request_id=_get_huoshan_request_id(response.headers),
-            )
-        return data

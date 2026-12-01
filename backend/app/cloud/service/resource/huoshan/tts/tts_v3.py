@@ -16,6 +16,8 @@ from backend.common.log import log
 
 
 class TTSV3Service:
+    URL = 'https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{speaker}/streaming'
+
     def __init__(self) -> None:
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
@@ -57,11 +59,12 @@ class TTSV3Service:
         await self._tasks[result.request_id]
         return result
 
-    @staticmethod
+    @classmethod
     async def _run_stream_task(
+            cls,
             *, obj: HuoshanStreamTTSParam, speaker: str, api_key: str, request_id: str,
     ) -> None:
-        url = f'https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{quote(speaker, safe="")}/streaming'
+        url = cls.URL.format(speaker=quote(speaker, safe=''))
         payload = {
             'text': obj.text,
             'model_id': 'doubao-seed-tts-3.0',
