@@ -118,8 +118,8 @@ VOICE_PROJECTS: tuple[VoiceProject, ...] = (
 
             {'id': 'S_EKcK2x2X1', 'name': '狗-果果'},
             {'id': 'S_yKcK2x2X1', 'name': '企鹅-奇奇'},
+            {'id': 'S_DKcK2x2X1', 'name': '狐狸-Pax3'},
 
-            {'id': 'S_DKcK2x2X1', 'name': '米粒'},
             {'id': 'S_BKcK2x2X1', 'name': '珍棒'},
             
         ]),
