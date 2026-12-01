@@ -135,7 +135,7 @@ async def get_toys_by_ids(
     return response_base.success(data=[GetToyDetail.model_validate(toy) for toy in toys])
 
 
-@router.get('/{pk}', summary='获取玩偶详情', dependencies=[DependsJwtAuth])
+@router.get('/{pk}', summary='获取玩偶详情', dependencies=[DependsDeviceAuth])
 async def get_toy(
     db: CurrentSession,
     pk: Annotated[int, Path(description='玩偶 ID')],
