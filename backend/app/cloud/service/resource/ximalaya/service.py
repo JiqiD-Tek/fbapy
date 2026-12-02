@@ -55,7 +55,7 @@ class XimalayaService:
     def _resolve_client_config(*, device_id: str) -> XimalayaClientConfig:
         return XimalayaClientConfig(
             app_key=settings.XIMALAYA_APP_KEY,
-            app_secret=settings.XIMALAYA_APP_SECRET.get_secret_value(),
+            app_secret=settings.XIMALAYA_APP_SECRET,
             sn=settings.XIMALAYA_SN,
             device_id=device_id,
         )

@@ -26,4 +26,7 @@ from backend.app.cloud.model.feedback import Feedback as Feedback
 from backend.app.cloud.model.firmware import Firmware as Firmware
 from backend.app.cloud.model.firmware import FirmwareWhitelist as FirmwareWhitelist
 from backend.app.cloud.model.user import User as User
+from backend.app.cloud.model.user_quota import UserQuota as UserQuota
+from backend.app.cloud.model.user_quota import UserQuotaChange as UserQuotaChange
+from backend.app.cloud.model.user_quota import UserQuotaRecharge as UserQuotaRecharge
 from backend.app.cloud.model.homepage import Homepage as Homepage

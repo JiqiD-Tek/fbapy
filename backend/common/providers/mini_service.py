@@ -54,7 +54,7 @@ class MiniService:
 
     @staticmethod
     def _get_secret() -> str:
-        return settings.MINI_SECRET.get_secret_value().strip()
+        return settings.MINI_SECRET.strip()
 
     def _ensure_configured(self) -> None:
         missing_fields: list[str] = []

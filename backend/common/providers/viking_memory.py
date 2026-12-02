@@ -117,7 +117,7 @@ class VikingMemoryClient:
                 region=settings.VIKING_MEMORY_REGION.strip(),
                 scheme=settings.VIKING_MEMORY_SCHEME,
                 timeout=int(settings.VIKING_MEMORY_TIMEOUT_SECONDS),
-                auth=APIKey(api_key=settings.VIKING_MEMORY_API_KEY.get_secret_value().strip()),
+                auth=APIKey(api_key=settings.VIKING_MEMORY_API_KEY.strip()),
             )
         return self._client
 

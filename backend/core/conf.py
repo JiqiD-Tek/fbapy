@@ -3,7 +3,7 @@ import shutil
 from re import Pattern
 from typing import Any, Literal
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 from backend.core.path_conf import ENV_EXAMPLE_FILE_PATH, ENV_FILE_PATH
@@ -385,17 +385,27 @@ class Settings(BaseSettings):
 
     # WeChat Mini Program
     MINI_APPID: str = ''
-    MINI_SECRET: SecretStr = ''
+    MINI_SECRET: str = ''
     MINI_HOST: str = 'https://api.weixin.qq.com'
     MINI_REQUEST_TIMEOUT_SECONDS: float = 10.0
     MINI_ACCESS_TOKEN_REDIS_PREFIX: str = 'fba:mini:access_token'
     MINI_ACCESS_TOKEN_EXPIRE_BUFFER_SECONDS: int = 300
+
+    # WeChat Pay V3 (JSAPI)
+    WECHAT_PAY_APPID: str = ''
+    WECHAT_PAY_MCH_ID: str = ''
+    WECHAT_PAY_API_V3_KEY: str = ''
+    WECHAT_PAY_CERT_SERIAL_NO: str = ''
+    WECHAT_PAY_PRIVATE_KEY_PATH: str = ''
+    WECHAT_PAY_CERT_DIR: str = ''
+    WECHAT_PAY_NOTIFY_URL: str = ''
+    WECHAT_PAY_TIMEOUT_SECONDS: float = 10.0
     MINI_PROVISION_TOKEN_REDIS_PREFIX: str = 'fba:mini:provision'
     MINI_PROVISION_TOKEN_EXPIRE_SECONDS: int = 300
 
     # ximalaya
     XIMALAYA_APP_KEY: str = ''
-    XIMALAYA_APP_SECRET: SecretStr = ''
+    XIMALAYA_APP_SECRET: str = ''
     XIMALAYA_SN: str = ''
 
     # MQTT
@@ -430,9 +440,7 @@ class Settings(BaseSettings):
 
     # 火山 OpenAPI
     BYTES_OPENAPI_ACCESS_KEY: str = ''
-    BYTES_OPENAPI_SECRET_KEY: SecretStr = ''
-    JS61_BYTES_OPENAPI_ACCESS_KEY: str = ''
-    JS61_BYTES_OPENAPI_SECRET_KEY: SecretStr = ''
+    BYTES_OPENAPI_SECRET_KEY: str = ''
     BYTES_OPENAPI_HOST: str = ''
     BYTES_OPENAPI_REGION: str = 'cn-north-1'
     BYTES_OPENAPI_SERVICE: str = 'speech_saas_prod'
@@ -440,7 +448,7 @@ class Settings(BaseSettings):
     BYTES_OPENAPI_TIMEOUT_SECONDS: float = 10.0
 
     # 豆包大模型
-    DOUBAO_API_KEY: SecretStr = ''
+    DOUBAO_API_KEY: str = ''
     DOUBAO_BASE_URL: str = ''
 
     # Viking Memory
@@ -451,7 +459,7 @@ class Settings(BaseSettings):
     VIKING_MEMORY_REGION: str = 'cn-beijing'
     VIKING_MEMORY_SCHEME: Literal['http', 'https'] = 'https'
     VIKING_MEMORY_TIMEOUT_SECONDS: int = 30
-    VIKING_MEMORY_API_KEY: SecretStr = ''
+    VIKING_MEMORY_API_KEY: str = ''
     VIKING_MEMORY_EVENT_MEMORY_TYPES: list[str] = ['event_v1']
     VIKING_MEMORY_PROFILE_MEMORY_TYPES: list[str] = ['profile_v1']
 

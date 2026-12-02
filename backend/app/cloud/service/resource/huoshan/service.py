@@ -265,7 +265,7 @@ class HuoshanVoiceService:
     def _resolve_client_config() -> HuoshanOpenAPIConfig:
         return HuoshanOpenAPIConfig(
             access_key=settings.BYTES_OPENAPI_ACCESS_KEY.strip(),
-            secret_key=settings.BYTES_OPENAPI_SECRET_KEY.get_secret_value().strip(),
+            secret_key=settings.BYTES_OPENAPI_SECRET_KEY.strip(),
             host=settings.BYTES_OPENAPI_HOST.strip(),
             region=settings.BYTES_OPENAPI_REGION.strip(),
             service=settings.BYTES_OPENAPI_SERVICE.strip(),

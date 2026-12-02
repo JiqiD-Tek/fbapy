@@ -39,7 +39,7 @@ def _resolve_doubao_api_key(api_key: str | None = None) -> str:
     if api_key is not None:
         normalized_api_key = _normalize_text(api_key)
     else:
-        normalized_api_key = settings.DOUBAO_API_KEY.get_secret_value().strip()
+        normalized_api_key = settings.DOUBAO_API_KEY.strip()
 
     if not normalized_api_key:
         raise errors.ServerError(msg='DOUBAO_API_KEY is not configured')

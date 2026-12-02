@@ -15,7 +15,7 @@ from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.properties import Properties
 from paho.mqtt.reasoncodes import ReasonCode
 
-MQTT_HOST = '120.92.21.75'
+MQTT_HOST = 'iot.jiqid.net'
 MQTT_PORT = 1883
 MQTT_USERNAME = 'admin'
 MQTT_JWT_SECRET = 'JiqidIoT_2016_CN'
