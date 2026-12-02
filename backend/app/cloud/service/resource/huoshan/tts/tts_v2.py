@@ -58,6 +58,16 @@ class TTSV2Service:
         await self._tasks[result.request_id]
         return result
 
+    @staticmethod
+    def _build_audio_params(*, speech_rate: int, loudness_rate: int) -> dict[str, str | int]:
+        """HTTP 与 WebSocket 共用 V2 音频配置，百分比调整值直接传给上游。"""
+        return {
+            'format': 'mp3',
+            'sample_rate': 24000,
+            'speech_rate': speech_rate,
+            'loudness_rate': loudness_rate,
+        }
+
     @classmethod
     async def _run_stream_task(
             cls,
@@ -78,10 +88,7 @@ class TTSV2Service:
                     'enable_latex_tn': True,
                 }),
                 'audio_params': {
-                    'format': 'mp3',
-                    'sample_rate': 24000,
-                    'speech_rate': obj.speech_rate,
-                    'loudness_rate': obj.loudness_rate,
+                    **cls._build_audio_params(speech_rate=obj.speech_rate, loudness_rate=obj.loudness_rate),
                     'enable_subtitle': False,
                 },
             },

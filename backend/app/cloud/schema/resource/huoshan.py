@@ -75,8 +75,11 @@ class HuoshanStreamTTSParam(HuoshanSchemaBase):
     text: str = Field(min_length=1, max_length=5000, description='语音合成文本内容')
     speaker: str = Field(min_length=1, description='说话人 ID')
     resource_id: str | None = Field(None, max_length=32, description='语音合成资源 ID')
-    speech_rate: int = Field(0, description='语速')
-    loudness_rate: int = Field(0, description='音量')
+    speech_rate: int = Field(0, description='语速调整百分比，0 为正常语速')
+    loudness_rate: int = Field(0, description='音量调整百分比，0 为正常音量')
+    language_code: str | None = Field(
+        None, min_length=1, max_length=64, description='V3 语言或方言代码，例如 zh、yue、zh-CN-x-sichuan',
+    )
 
 
 class HuoshanStreamTTSResult(HuoshanSchemaBase):

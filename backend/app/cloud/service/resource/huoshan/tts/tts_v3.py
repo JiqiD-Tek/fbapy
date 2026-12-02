@@ -59,6 +59,14 @@ class TTSV3Service:
         await self._tasks[result.request_id]
         return result
 
+    @staticmethod
+    def _build_voice_settings(*, speech_rate: int, loudness_rate: int) -> dict[str, float]:
+        """将百分比调整值转为 V3 倍率，限制在官方支持的 0.5～2.0。"""
+        return {
+            'speed': round(max(0.5, min(2.0, 1.0 + speech_rate / 100.0)), 3),
+            'volume': round(max(0.5, min(2.0, 1.0 + loudness_rate / 100.0)), 3),
+        }
+
     @classmethod
     async def _run_stream_task(
             cls,
@@ -68,9 +76,14 @@ class TTSV3Service:
         payload = {
             'text': obj.text,
             'model_id': 'doubao-seed-tts-3.0',
+            'voice_settings': cls._build_voice_settings(
+                speech_rate=obj.speech_rate, loudness_rate=obj.loudness_rate,
+            ),
             'enable_subtitle': False,
             'output_format': {'format': 'mp3', 'sample_rate': 24000, 'bit_rate': 64000},
         }
+        if obj.language_code is not None:
+            payload['language_code'] = obj.language_code
         received_audio = False
         completed = False
         try:

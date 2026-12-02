@@ -159,10 +159,7 @@ class TTSStreamV2Service(TTSV2Service):
         }
         req_params = {
             'speaker': speaker,
-            'audio_params': {
-                'format': 'mp3', 'sample_rate': 24000,
-                'speech_rate': obj.speech_rate, 'loudness_rate': obj.loudness_rate,
-            },
+            'audio_params': cls._build_audio_params(speech_rate=obj.speech_rate, loudness_rate=obj.loudness_rate),
         }
         received_audio = False
         try:
