@@ -25,7 +25,9 @@ class TTSStreamV3Service(TTSV3Service):
     @classmethod
     async def stream_audio(
             cls, *, text: str, speaker: str, api_key: str, speech_rate: int = 0, loudness_rate: int = 0,
-            language_code: str | None = None,
+            language_code: str | None = None, pitch: int = 0, instructions: list[str] | None = None,
+            dialect_boost: bool = False, pronunciation_dictionary: dict[str, object] | None = None,
+            enable_markdown_filter: bool = False, text_normalization: bool = True,
     ) -> AsyncIterator[bytes]:
         """依次返回音频片段；收到 CLOSED 才完成，错误携带上游排查标识。"""
         url = cls.URL.format(speaker=quote(speaker, safe=''))
@@ -36,17 +38,23 @@ class TTSStreamV3Service(TTSV3Service):
             open_timeout=30,
             max_size=10 * 1024 * 1024,
         ) as ws:
-            await ws.send(json.dumps({
+            init_payload = {
                 'event': 'init',
                 'session_id': str(uuid.uuid4()),
                 'model_id': 'doubao-seed-tts-3.0',
-                'voice_settings': cls._build_voice_settings(speech_rate=speech_rate, loudness_rate=loudness_rate),
+                'voice_settings': cls._build_voice_settings(
+                    speech_rate=speech_rate, loudness_rate=loudness_rate, pitch=pitch,
+                    instructions=instructions, dialect_boost=dialect_boost,
+                ),
                 'language_code': language_code if language_code is not None else 'zh',
                 'output_format': {'format': 'mp3', 'sample_rate': 24000, 'bit_rate': 64000},
                 'enable_subtitle': False,
-                # Inline Tag 官方要求开启 Markdown 过滤；此接口使用正向 enable 开关。
-                # 'enable_markdown_filter': True,
-            }))
+                'enable_markdown_filter': enable_markdown_filter,
+                'text_normalization': text_normalization,
+            }
+            if pronunciation_dictionary is not None:
+                init_payload['pronunciation_dictionary'] = pronunciation_dictionary
+            await ws.send(json.dumps(init_payload, ensure_ascii=False))
             ready = json.loads(await asyncio.wait_for(ws.recv(), timeout=30))
             if ready.get('event') != 'ready':
                 raise errors.GatewayError(
@@ -92,6 +100,13 @@ class TTSStreamV3Service(TTSV3Service):
                 text=obj.text, speaker=speaker, api_key=api_key,
                 speech_rate=obj.speech_rate, loudness_rate=obj.loudness_rate,
                 language_code=obj.language_code,
+                pitch=obj.pitch, instructions=obj.instructions, dialect_boost=obj.dialect_boost,
+                pronunciation_dictionary=(
+                    obj.pronunciation_dictionary.model_dump(exclude_none=True)
+                    if obj.pronunciation_dictionary is not None else None
+                ),
+                enable_markdown_filter=obj.enable_markdown_filter,
+                text_normalization=obj.text_normalization,
             ):
                 await tts_cache.append_audio_delta(chunk, request_id=request_id)
         except Exception as exc:

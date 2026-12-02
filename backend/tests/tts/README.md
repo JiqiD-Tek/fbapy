@@ -52,6 +52,22 @@ V3 将百分比按 `1 + value / 100` 转为 `voice_settings.speed` 和 `volume`�
 方言效果需要试听评估，普通文本不会因此自动翻译成对应方言的词汇。
 支持范围以官方[语种列表](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-language-support?lang=zh)为准。
 
+## V3 第一阶段表达参数
+
+HTTP 和 WebSocket 两条 V3 service 都支持以下参数：
+
+| 参数 | 位置 | 说明 |
+| --- | --- | --- |
+| `pitch` | `voice_settings` | 音高偏移，`-12～12` |
+| `instructions` | `voice_settings` | 表达指令，例如 `温柔自然`、`自然的四川话` |
+| `dialect_boost` | `voice_settings` | 依据第一条 `instructions` 增强方言；开启时必须提供 instruction |
+| `pronunciation_dictionary` | 请求体或 WebSocket `init` | `tone` 规则，例如 `北京/(bei3)(jing1)`、`AI/人工智能` |
+| `enable_markdown_filter` | 请求体或 WebSocket `init` | Markdown、LaTeX、Inline Tag 解析开关 |
+| `text_normalization` | 请求体或 WebSocket `init` | 数字、日期等文本归一化开关 |
+
+默认值保持官方默认行为：`pitch=0`、空 `instructions`、`dialect_boost=false`、
+`enable_markdown_filter=false`、`text_normalization=true`。方言标签仍需同时设置 `language_code`。
+
 ## Inline Tag 说明
 
 官方 Inline Tag 最佳实践要求开启 Markdown 过滤，对应初始化参数为 `enable_markdown_filter: true`。

@@ -8,12 +8,12 @@
 
 模型为 `UserQuota`，一个用户一条记录，通过 `user_id` 唯一约束保证。
 
-| 字段 | 类型 | 含义 |
-|---|---|---|
-| id | BIGINT | 主键 |
-| user_id | BIGINT | 额度所属用户 ID，非空、唯一 |
+| 字段               | 类型     | 含义                   |
+|------------------|--------|----------------------|
+| id               | BIGINT | 主键                   |
+| user_id          | BIGINT | 额度所属用户 ID，非空、唯一      |
 | balance_quantity | BIGINT | 尚未消费的总额度，包含冻结额度，默认 0 |
-| frozen_quantity | BIGINT | 已预占但未结算的额度，默认 0 |
+| frozen_quantity  | BIGINT | 已预占但未结算的额度，默认 0      |
 
 可用额度为 `balance_quantity - frozen_quantity`。
 数据库约束保证 `0 <= frozen_quantity <= balance_quantity`。
@@ -24,19 +24,17 @@
 
 模型为 `UserQuotaChange`，同时记录额度变更和使用明细。
 
-| 字段 | 类型 | 含义 |
-|---|---|---|
-| id | BIGINT | 主键 |
-| user_id | BIGINT | 额度所属用户 ID，非空 |
-| change_type | VARCHAR(16) | RECHARGE 充值、GRANT 赠送、CHAT 对话消费、STORY 故事消费、REFUND 退款、ADJUST 调整 |
-| business_key | VARCHAR(256) | 服务端业务幂等标识，非空 |
-| quantity_delta | BIGINT | 本次变更量，增加为正、扣减为负，不允许为 0 |
-| balance_after | BIGINT | 变更后的总额度，包含冻结额度，不允许小于 0 |
-| did | VARCHAR(64)，可空 | 实际使用设备 DID，非设备业务为空 |
-| asr_seconds | BIGINT，可空 | 语音识别时长，秒 |
-| asr_characters | BIGINT，可空 | 识别或输入文本字符数 |
-| tts_characters | BIGINT，可空 | 合成文本字符数 |
-| remark | VARCHAR(500)，可空 | 变更说明 |
+| 字段             | 类型              | 含义                                                            |
+|----------------|-----------------|---------------------------------------------------------------|
+| id             | BIGINT          | 主键                                                            |
+| user_id        | BIGINT          | 额度所属用户 ID，非空                                                  |
+| change_type    | VARCHAR(16)     | RECHARGE 充值、GRANT 赠送、CHAT 对话消费、STORY 故事消费、REFUND 退款、ADJUST 调整 |
+| business_key   | VARCHAR(256)    | 服务端业务幂等标识，非空                                                  |
+| quantity_delta | BIGINT          | 本次变更量，增加为正、扣减为负，不允许为 0                                        |
+| balance_after  | BIGINT          | 变更后的总额度，包含冻结额度，不允许小于 0                                        |
+| did            | VARCHAR(64)，可空  | 实际使用设备 DID，非设备业务为空                                            |
+| usage_metrics  | JSON，可空        | 原始用量指标，如 ASR 时长、识别字符数、TTS 字符数                         |
+| remark         | VARCHAR(500)，可空 | 变更说明                                                          |
 
 唯一约束为 `(change_type, business_key)`。业务标识应在同类型内全局唯一，例如充值订单号、对话事件标识、故事任务标识。
 原有事件的 `event_type` 归入 `change_type`，`event_key` 对应 `business_key`，重试必须使用相同类型和标识。
@@ -49,8 +47,9 @@ REFUND 的方向由 `quantity_delta` 表示：退还使用额度为正，退回�
 
 ## 使用记录约定
 
-消费：`change_type` 为 CHAT 或 STORY，`quantity_delta` 为负，填写用户、设备和原始用量。
-充值和赠送：`quantity_delta` 为正，设备和使用字段为空。
+消费：`change_type` 为 CHAT 或 STORY，`quantity_delta` 为负，填写用户、设备和 `usage_metrics`。
+例如：`{"asr_seconds":30,"asr_characters":100,"tts_characters":100}`。
+充值和赠送：`quantity_delta` 为正，设备和 `usage_metrics` 为空。
 本次消费额度为 `-quantity_delta`，不再重复保存 `quantity`。
 按用户或设备汇总消费时，应筛选 `change_type IN ('CHAT', 'STORY')`；退款记录单独统计。
 时间查询和日期汇总使用 `created_time`，当前没有单独的 usage_date 字段。
@@ -60,6 +59,7 @@ REFUND 的方向由 `quantity_delta` 表示：退还使用额度为正，退回�
 `user_id` 为必填字段。
 新消费必须由服务端确定并保存 `user_id`，异步任务应使用开始时确定的计费归属。
 设备转移或解绑不应更改历史记录的 `user_id`。
+当前仅支持微信小程序支付，微信 `openid` 保存在 `u_user.openid`，设置唯一约束；充值下单时从用户表读取，不在充值流水中重复保存。
 
 账户沿用项目基类的时间、逻辑删除字段；额度变更记录仅包含时间字段。
 上述 ID 均为逻辑关联，当前模型不增加数据库外键。
@@ -79,27 +79,24 @@ REFUND 的方向由 `quantity_delta` 表示：退还使用额度为正，退回�
 
 模型为 `UserQuotaRecharge`，一条记录对应一次本地充值订单和一次微信 JSAPI 支付。
 
-| 字段 | 含义 |
-|---|---|
-| `recharge_no` | 本地充值流水号，唯一；客户端和服务端查询使用它 |
-| `user_id` | 充值用户 |
-| `out_trade_no` | 微信商户订单号，唯一 |
-| `amount_fen` | 支付金额，单位分 |
-| `quota_quantity` | 支付成功后增加的额度 |
-| `openid` | JSAPI 支付用户 |
-| `status` | `PENDING`、`PAID`、`CLOSED`、`REFUNDED`、`FAILED` |
-| `prepay_id` | 创建预支付订单后保存 |
-| `transaction_id` | 微信支付成功通知中的微信订单号，唯一 |
-| `paid_time` | 本地确认支付成功时间 |
-| `quota_change_id` | 成功入账对应的额度变更 ID，唯一 |
+| 字段               | 含义                                            |
+|------------------|-----------------------------------------------|
+| `recharge_no`    | 本地充值流水号，唯一；同时作为微信 `out_trade_no` 和业务幂等标识      |
+| `user_id`        | 充值用户                                          |
+| `amount_fen`     | 支付金额，单位分                                      |
+| `status`         | `PENDING`、`PAID`、`CLOSED`、`REFUNDED`、`FAILED` |
+| `prepay_id`      | 创建预支付订单后保存                                    |
+| `transaction_id` | 微信支付成功通知中的微信订单号，唯一                            |
+| `paid_time`      | 本地确认支付成功时间                                    |
 
 核心流程：
 
-1. 服务端创建 `PENDING` 充值流水，生成 `recharge_no` 和 `out_trade_no`。
-2. 调用微信 JSAPI 下单，保存 `prepay_id`，返回前端调起支付所需的签名参数。
-3. 微信通知到达后验签解密，按 `out_trade_no` 加锁查询流水。
+1. 服务端创建 `PENDING` 充值流水，生成 `recharge_no`，并将它作为微信 `out_trade_no`。
+2. 从 `u_user.openid` 读取 JSAPI 用户标识，调用微信 JSAPI 下单，保存 `prepay_id`。
+3. 微信通知到达后验签解密，按 `recharge_no`（即 `out_trade_no`）加锁查询流水。
 4. 如果流水已经 `PAID`，直接返回成功，保证通知重复时不重复加额度。
-5. 首次确认成功时，将流水改为 `PAID`，写入一条 `RECHARGE` 额度变更，并保存 `quota_change_id`。
+5. 首次确认成功时，将流水改为 `PAID`，写入一条 `RECHARGE` 额度变更；通过 `change_type=RECHARGE`、`business_key=recharge_no`
+   关联。
 6. 额度账户、充值流水和额度变更必须在同一个数据库事务中提交。
 
 客户端支付成功不能作为入账依据，必须以微信回调或主动查询到的微信成功状态为准。

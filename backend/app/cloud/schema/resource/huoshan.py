@@ -71,6 +71,15 @@ class HuoshanStorySynthesisParam(HuoshanSchemaBase):
     bgm_volume: int = Field(50, ge=0, le=100, description='背景音乐音量')
 
 
+class HuoshanPronunciationDictionary(HuoshanSchemaBase):
+    """V3 发音词典配置。"""
+
+    tone: list[str] = Field(
+        min_length=1, max_length=100,
+        description='发音或文本替换规则，格式为“原词/修正内容”',
+    )
+
+
 class HuoshanStreamTTSParam(HuoshanSchemaBase):
     text: str = Field(min_length=1, max_length=5000, description='语音合成文本内容')
     speaker: str = Field(min_length=1, description='说话人 ID')
@@ -80,6 +89,22 @@ class HuoshanStreamTTSParam(HuoshanSchemaBase):
     language_code: str | None = Field(
         None, min_length=1, max_length=64, description='V3 语言或方言代码，例如 zh、yue、zh-CN-x-sichuan',
     )
+    pitch: int = Field(0, ge=-12, le=12, description='音高偏移，范围 -12 到 12')
+    instructions: list[str] = Field(
+        default_factory=list, max_length=10, description='表达指令，例如“温柔自然”或“自然的四川话”',
+    )
+    dialect_boost: bool = Field(False, description='依据第一条表达指令增强方言表现')
+    pronunciation_dictionary: HuoshanPronunciationDictionary | None = Field(
+        None, description='发音词典，可修正发音或替换文本',
+    )
+    enable_markdown_filter: bool = Field(False, description='是否解析输入文本中的 Markdown 和 Inline Tag')
+    text_normalization: bool = Field(True, description='是否启用数字、日期等文本归一化')
+
+    @model_validator(mode='after')
+    def validate_dialect_settings(self) -> 'HuoshanStreamTTSParam':
+        if self.dialect_boost and not self.instructions:
+            raise ValueError('dialect_boost=true 时至少需要提供一条 instructions')
+        return self
 
 
 class HuoshanStreamTTSResult(HuoshanSchemaBase):

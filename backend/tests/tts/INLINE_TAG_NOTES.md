@@ -22,8 +22,8 @@
 - 正文未进行 URL 编码；只对 URL 路径中的 speaker ID 编码。
 - 未启用 SSML；`[crying]` 属于官方双向流支持的标签。
 - 当前 WebSocket 初始化显式指定 `language_code: "zh"`，HTTP 未指定，使用上游默认值 `auto`。
-- 当前代码中的 `enable_markdown_filter: true` 已被注释，实际未显式开启。
-  官方 Inline Tag 最佳实践要求开启 Markdown 过滤，这个差异应单独做对照，不能预先断定是根因。
+- 当前服务支持通过请求参数显式设置 `enable_markdown_filter`；默认值为 `false`，保持官方默认行为。
+  官方 Inline Tag 最佳实践要求开启 Markdown 过滤，这个开关应作为对照变量单独验证，不能预先断定是根因。
 - 音频经过 Base64 解码后原样进入缓存，服务端没有将标签替换为 “audio tag” 的逻辑。
 
 ## 待验证假设：标签后首字符影响双向流处理

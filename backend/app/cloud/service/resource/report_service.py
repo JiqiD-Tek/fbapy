@@ -23,6 +23,7 @@ from backend.app.cloud.schema.resource.report import (
     PlaybackStat,
     ReportFeedback,
     ReportFeedbackSection,
+    ReportOverview,
     ReportRadarDimension,
     ReportTrendPoint,
     UsageReport,
@@ -256,13 +257,11 @@ class ReportService:
     def _build_llm_usage(
             cls,
             daily_stats: dict[date, DailyUsageStats],
-            toy_counts: dict[int, int],
     ) -> dict[str, Any]:
         usage = cls._merge_daily_usage(daily_stats)
         return {
             'overview': {
                 'chat_count': usage['chat_count'],
-                'favorite_toy': cls._favorite_toy(toy_counts),
                 'duration': usage['active_count'] * ACTIVE_DURATION_SECONDS,
                 'play_count': usage['play_count'],
                 'create_count': usage['create_count'],
@@ -356,8 +355,8 @@ AI 故事创作主题：{encode(previous_week_story_topics)}
         previous_week_profile_memories = previous_data['profile_memories']
         current_week_profile_memories = current_data['profile_memories']
 
-        current_week_usage = self._build_llm_usage(current_data['daily_stats'], current_data['toy_counts'])
-        previous_week_usage = self._build_llm_usage(previous_data['daily_stats'], previous_data['toy_counts'])
+        current_week_usage = self._build_llm_usage(current_data['daily_stats'])
+        previous_week_usage = self._build_llm_usage(previous_data['daily_stats'])
 
         has_source_records = any((
             current_week_user_messages,
@@ -384,6 +383,16 @@ AI 故事创作主题：{encode(previous_week_story_topics)}
         )
 
         return UsageReport(
+            overview=ReportOverview(
+                current_week_chat_count=current_week_usage['overview']['chat_count'],
+                current_week_favorite_toy_id=self._favorite_toy(current_data['toy_counts']),
+                current_week_play_count=current_week_usage['overview']['play_count'],
+                current_week_create_count=current_week_usage['overview']['create_count'],
+                previous_week_chat_count=previous_week_usage['overview']['chat_count'],
+                previous_week_favorite_toy_id=self._favorite_toy(previous_data['toy_counts']),
+                previous_week_play_count=previous_week_usage['overview']['play_count'],
+                previous_week_create_count=previous_week_usage['overview']['create_count'],
+            ),
             current_week_radar=current_week_radar,
             previous_week_radar=previous_week_radar,
             current_week_trend=self._build_trend(current_data['daily_stats']),

@@ -69,6 +69,7 @@ class UserSchemaBase(SchemaBase):
     """用户基础模型"""
 
     unionid: str | None = Field(None, description='微信 UnionID')
+    openid: str | None = Field(None, description='微信 OpenID')
     phone: str | None = Field(None, description='手机号')
     username: str | None = Field(None, description='用户名')
     nickname: str | None = Field(None, description='昵称')
@@ -90,7 +91,7 @@ class CreateUserParam(UserSchemaBase):
 
     def __init__(self, **data) -> None:
         # 为所有可选字段提供默认值
-        optional_fields = ['unionid', 'username', 'nickname', 'email', 'avatar', 'sex', 'birthday']
+        optional_fields = ['unionid', 'openid', 'username', 'nickname', 'email', 'avatar', 'sex', 'birthday']
 
         for field in optional_fields:
             if field not in data:

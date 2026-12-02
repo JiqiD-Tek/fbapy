@@ -60,11 +60,17 @@ class TTSV3Service:
         return result
 
     @staticmethod
-    def _build_voice_settings(*, speech_rate: int, loudness_rate: int) -> dict[str, float]:
+    def _build_voice_settings(
+            *, speech_rate: int, loudness_rate: int, pitch: int = 0,
+            instructions: list[str] | None = None, dialect_boost: bool = False,
+    ) -> dict[str, object]:
         """将百分比调整值转为 V3 倍率，限制在官方支持的 0.5～2.0。"""
         return {
             'speed': round(max(0.5, min(2.0, 1.0 + speech_rate / 100.0)), 3),
             'volume': round(max(0.5, min(2.0, 1.0 + loudness_rate / 100.0)), 3),
+            'pitch': pitch,
+            'instructions': instructions or [],
+            'dialect_boost': dialect_boost,
         }
 
     @classmethod
@@ -78,12 +84,17 @@ class TTSV3Service:
             'model_id': 'doubao-seed-tts-3.0',
             'voice_settings': cls._build_voice_settings(
                 speech_rate=obj.speech_rate, loudness_rate=obj.loudness_rate,
+                pitch=obj.pitch, instructions=obj.instructions, dialect_boost=obj.dialect_boost,
             ),
             'enable_subtitle': False,
+            'enable_markdown_filter': obj.enable_markdown_filter,
+            'text_normalization': obj.text_normalization,
             'output_format': {'format': 'mp3', 'sample_rate': 24000, 'bit_rate': 64000},
         }
         if obj.language_code is not None:
             payload['language_code'] = obj.language_code
+        if obj.pronunciation_dictionary is not None:
+            payload['pronunciation_dictionary'] = obj.pronunciation_dictionary.model_dump(exclude_none=True)
         received_audio = False
         completed = False
         try:

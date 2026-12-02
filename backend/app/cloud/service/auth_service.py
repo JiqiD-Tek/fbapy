@@ -293,14 +293,18 @@ class AuthService:
             code: str,
     ) -> User:
         session_payload = await mini_service.code_to_session(code)
-        cls._extract_mini_openid(session_payload)
+        openid = cls._extract_mini_openid(session_payload)
         unionid = cls._extract_mini_unionid(session_payload)
         user = await user_dao.get_by_unionid(db, unionid)
         if user is not None:
+            if user.openid != openid:
+                user.openid = openid
+                await db.flush()
             return user
 
         user_param = CreateUserParam.model_construct(
             unionid=unionid,
+            openid=openid,
             username='',
         )
         return await user_dao.create(db, user_param)

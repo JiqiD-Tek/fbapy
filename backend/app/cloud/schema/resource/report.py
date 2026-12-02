@@ -42,15 +42,21 @@ class PlaybackStat(SchemaBase):
     count: int = Field(0, description='播放次数')
 
 
+class ReportOverview(SchemaBase):
+    current_week_chat_count: int = Field(0, description='本周 AI 对话次数')
+    current_week_favorite_toy_id: int | None = Field(None, description='本周最常互动的玩偶 ID，无互动记录时为 null')
+    current_week_play_count: int = Field(0, description='本周播放次数')
+    current_week_create_count: int = Field(0, description='本周 AI 剧本创作数量')
+    previous_week_chat_count: int = Field(0, description='上周 AI 对话次数')
+    previous_week_favorite_toy_id: int | None = Field(None, description='上周最常互动的玩偶 ID，无互动记录时为 null')
+    previous_week_play_count: int = Field(0, description='上周播放次数')
+    previous_week_create_count: int = Field(0, description='上周 AI 剧本创作数量')
+
+
 class UsageReport(SchemaBase):
-    current_week_radar: list[ReportRadarDimension] = Field(
-        default_factory=list,
-        description='最近 7 天雷达图数据',
-    )
-    previous_week_radar: list[ReportRadarDimension] = Field(
-        default_factory=list,
-        description='前 7 天雷达图数据',
-    )
+    overview: ReportOverview = Field(default_factory=ReportOverview, description='本周和上周使用统计汇总')
+    current_week_radar: list[ReportRadarDimension] = Field(default_factory=list, description='最近 7 天雷达图数据')
+    previous_week_radar: list[ReportRadarDimension] = Field(default_factory=list, description='前 7 天雷达图数据')
     current_week_trend: list[ReportTrendPoint] = Field(default_factory=list, description='最近 7 天趋势数据')
     previous_week_trend: list[ReportTrendPoint] = Field(default_factory=list, description='前 7 天趋势数据')
     playback_stats: list[PlaybackStat] = Field(default_factory=list, description='播放偏好汇总')

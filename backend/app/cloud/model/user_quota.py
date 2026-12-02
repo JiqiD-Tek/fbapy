@@ -54,10 +54,11 @@ class UserQuotaChange(DataClassBase, DateTimeMixin):
     )
     quantity_delta: Mapped[int] = mapped_column(sa.BigInteger, comment='额度变动量，增加为正、扣减为负，统一用量单位')
     balance_after: Mapped[int] = mapped_column(sa.BigInteger, comment='变更后的剩余总额度，包含冻结额度')
+
     did: Mapped[str | None] = mapped_column(sa.String(64), default=None, comment='实际使用设备 DID，非设备业务为空')
-    asr_seconds: Mapped[int | None] = mapped_column(sa.BigInteger, default=None, comment='本次语音识别时长，秒')
-    asr_characters: Mapped[int | None] = mapped_column(sa.BigInteger, default=None, comment='本次识别或输入文本字符数')
-    tts_characters: Mapped[int | None] = mapped_column(sa.BigInteger, default=None, comment='本次合成文本字符数')
+    usage_metrics: Mapped[dict[str, int] | None] = mapped_column(
+        sa.JSON, default=None, comment='原始用量指标，如 ASR 时长、识别字符数、TTS 字符数',
+    )
     remark: Mapped[str | None] = mapped_column(sa.String(500), default=None, comment='额度变更说明')
 
 
@@ -77,7 +78,6 @@ class UserQuotaRecharge(Base):
             name='ck_user_quota_recharge_status',
         ),
         sa.CheckConstraint('amount_fen > 0', name='ck_user_quota_recharge_amount_positive'),
-        sa.CheckConstraint('quota_quantity > 0', name='ck_user_quota_recharge_quota_positive'),
         sa.Index('idx_quota_recharge_user_created', 'user_id', 'created_time'),
         sa.Index('idx_quota_recharge_status_created', 'status', 'created_time'),
         sa.Index('idx_quota_recharge_transaction_id', 'transaction_id'),
@@ -87,16 +87,12 @@ class UserQuotaRecharge(Base):
     id: Mapped[id_key] = mapped_column(init=False)
     user_id: Mapped[int] = mapped_column(sa.BigInteger, comment='充值用户 ID')
     recharge_no: Mapped[str] = mapped_column(
-        sa.String(64), unique=True, comment='本地充值流水号，对外业务幂等标识',
-    )
-    out_trade_no: Mapped[str] = mapped_column(
-        sa.String(64), unique=True, comment='微信商户订单号',
+        sa.String(32), unique=True, comment='本地充值流水号，同时作为微信商户订单号和业务幂等标识',
     )
 
     description: Mapped[str] = mapped_column(sa.String(128), comment='充值商品描述')
     amount_fen: Mapped[int] = mapped_column(sa.BigInteger, comment='支付金额，人民币分')
-    quota_quantity: Mapped[int] = mapped_column(sa.BigInteger, comment='支付成功后增加的额度')
-    openid: Mapped[str] = mapped_column(sa.String(128), comment='JSAPI 支付用户 openid')
+
     status: Mapped[str] = mapped_column(
         sa.String(16), default=STATUS_PENDING, server_default=STATUS_PENDING,
         index=True, comment='支付状态：PENDING、PAID、CLOSED、REFUNDED、FAILED',
@@ -108,6 +104,6 @@ class UserQuotaRecharge(Base):
     paid_time: Mapped[datetime | None] = mapped_column(
         TimeZone, default=None, comment='本地确认支付成功时间',
     )
-    quota_change_id: Mapped[int | None] = mapped_column(
-        sa.BigInteger, default=None, unique=True, comment='成功入账对应的额度变更记录 ID',
+    out_refund_no: Mapped[str | None] = mapped_column(
+        sa.String(64), default=None, unique=True, comment='商户退款单号，微信退款幂等标识',
     )
