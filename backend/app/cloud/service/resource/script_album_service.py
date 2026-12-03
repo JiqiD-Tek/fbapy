@@ -77,10 +77,7 @@ class ScriptAlbumService:
             existing = await script_album_dao.get_by_exact_toy_ids(db=db, toy_ids=payload['toy_ids'])
             if existing is not None and existing.id != album.id:
                 raise errors.ConflictError(msg='相同玩偶组合的剧本专辑已存在')
-            expected = set(payload['toy_ids'])
-            for content in await script_album_dao.get_script_contents(db, pk):
-                if {line['toy_id'] for line in content} != expected:
-                    raise errors.RequestError(msg='专辑下已有剧本的玩偶内容与新玩偶集合不一致')
+
         return await script_album_dao.update(db, pk, payload)
 
     @staticmethod

@@ -51,7 +51,6 @@ class ScriptService:
             album = await script_album_dao.get(db, album_id)
             if not album:
                 raise errors.NotFoundError(msg='剧本专辑不存在')
-            ScriptService._validate_content_toys(album.toy_ids, obj.content)
         return await script_dao.create(db, obj)
 
     @staticmethod
@@ -72,7 +71,6 @@ class ScriptService:
             album = await script_album_dao.get(db, target_album_id)
             if not album:
                 raise errors.NotFoundError(msg='剧本专辑不存在')
-            ScriptService._validate_content_toys(album.toy_ids, content)
         if 'content' in payload:
             payload['content'] = [line.model_dump(mode='python') for line in obj.content or []]
         return await script_dao.update(db, pk, payload)
@@ -99,13 +97,6 @@ class ScriptService:
     async def delete_script(*, db: AsyncSession, pk: int) -> int:
         await ScriptService.get_script(db=db, pk=pk)
         return await script_dao.delete(db, pk)
-
-    @staticmethod
-    def _validate_content_toys(toy_ids: list[int], content: list[Any]) -> None:
-        expected = set(toy_ids)
-        actual = {line.toy_id if hasattr(line, 'toy_id') else line['toy_id'] for line in content}
-        if actual != expected:
-            raise errors.RequestError(msg='剧本内容中的玩偶必须与专辑玩偶集合完全一致')
 
     @staticmethod
     async def _ensure_baby_exists(*, db: AsyncSession, baby_id: int | None) -> None:
