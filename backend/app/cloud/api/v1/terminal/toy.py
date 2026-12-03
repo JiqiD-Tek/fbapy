@@ -25,7 +25,7 @@ from backend.app.cloud.schema.device.toy import (
 from backend.app.cloud.service.toy_service import toy_service
 from backend.common.pagination import DependsPagination, PageData
 from backend.common.response.response_schema import ResponseModel, ResponseSchemaModel, response_base
-from backend.common.security.auth import DependsDeviceAuth
+from backend.common.security.auth import DependsDeviceAuth, DependsDeviceOrJwtAuth
 from backend.common.security.jwt import DependsJwtAuth
 from backend.database.db import CurrentSession, CurrentSessionTransaction
 
@@ -126,7 +126,7 @@ async def create_toy(
     return response_base.success(data=GetToyDetail.model_validate(toy))
 
 
-@router.get('/batch', summary='设备批量获取玩偶信息', dependencies=[DependsDeviceAuth])
+@router.get('/batch', summary='设备批量获取玩偶信息', dependencies=[DependsDeviceOrJwtAuth])
 async def get_toys_by_ids(
         db: CurrentSession,
         toy_ids: Annotated[list[int], Query(min_length=1, max_length=100, description='玩偶 ID 列表')],
@@ -135,7 +135,7 @@ async def get_toys_by_ids(
     return response_base.success(data=[GetToyDetail.model_validate(toy) for toy in toys])
 
 
-@router.get('/{pk}', summary='获取玩偶详情', dependencies=[DependsDeviceAuth])
+@router.get('/{pk}', summary='获取玩偶详情', dependencies=[DependsDeviceOrJwtAuth])
 async def get_toy(
     db: CurrentSession,
     pk: Annotated[int, Path(description='玩偶 ID')],
