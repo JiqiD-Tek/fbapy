@@ -16,7 +16,9 @@ class Product(Base):
     __tablename__ = 'u_product'
     __table_args__ = (
         sa.Index('idx_product_parent_status_sort', 'parent_id', 'status', 'sort'),
+        sa.Index('idx_product_status_view_count', 'status', 'view_count'),
         sa.Index('idx_product_ref', 'ref_type', 'ref_id'),
+        sa.CheckConstraint('view_count >= 0', name='ck_product_view_count_nonnegative'),
         {'comment': '商城商品表'},
     )
 
@@ -37,6 +39,7 @@ class Product(Base):
     summary: Mapped[str | None] = mapped_column(sa.String(500), default=None, comment='商品简介')
     detail: Mapped[str | None] = mapped_column(UniversalText, default=None, comment='商品详情')
     purchase_url: Mapped[str | None] = mapped_column(sa.String(512), default=None, comment='外部购买地址')
+    view_count: Mapped[int] = mapped_column(sa.BigInteger, default=0, server_default='0', comment='商品详情访问次数')
     status: Mapped[int] = mapped_column(sa.SmallInteger, default=0, index=True, comment='状态：0 草稿，1 上架，2 下架')
     sort: Mapped[int] = mapped_column(default=0, comment='排序值，越小越靠前')
     remark: Mapped[str | None] = mapped_column(sa.String(500), default=None, comment='备注')

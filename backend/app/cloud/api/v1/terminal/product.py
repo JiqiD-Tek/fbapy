@@ -9,6 +9,8 @@ from backend.app.cloud.schema.device.product import (
     CreateProductParam,
     GetProductDetail,
     ProductRefType,
+    ProductSortBy,
+    ProductSortOrder,
     UpdateProductParam,
 )
 from backend.app.cloud.service.product_service import product_service
@@ -28,6 +30,8 @@ async def get_product_paginated(
         ref_id: Annotated[int | None, Query(description='关联对象 ID', gt=0)] = None,
         name: Annotated[str | None, Query(description='商品名称')] = None,
         status: Annotated[int | None, Query(description='状态：0 草稿，1 上架，2 下架')] = None,
+        sort: Annotated[ProductSortBy, Query(description='排序字段：sort 排序值，view_count 浏览次数')] = ProductSortBy.sort,
+        order: Annotated[ProductSortOrder, Query(description='排序方向：asc 升序，desc 降序')] = ProductSortOrder.asc,
 ) -> ResponseSchemaModel[PageData[GetProductDetail]]:
     page_data = await product_service.get_product_list(
         db=db,
@@ -36,6 +40,8 @@ async def get_product_paginated(
         ref_id=ref_id,
         name=name,
         status=status,
+        sort=sort,
+        order=order,
     )
     page_data['items'] = [GetProductDetail.model_validate(item) for item in page_data['items']]
     return response_base.success(data=page_data)
@@ -52,10 +58,10 @@ async def create_product(
 
 @router.get('/{pk}', summary='获取商品详情', dependencies=[DependsJwtAuth])
 async def get_product(
-        db: CurrentSession,
+        db: CurrentSessionTransaction,
         pk: Annotated[int, Path(description='商品 ID')],
 ) -> ResponseSchemaModel[GetProductDetail]:
-    product = await product_service.get_product(db=db, pk=pk)
+    product = await product_service.get_product_detail(db=db, pk=pk)
     return response_base.success(data=GetProductDetail.model_validate(product))
 
 

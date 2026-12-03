@@ -8,7 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.cloud.crud.crud_product import product_dao
 from backend.app.cloud.crud.crud_toy import toy_dao, toy_series_dao
-from backend.app.cloud.schema.device.product import CreateProductParam, ProductRefType, UpdateProductParam
+from backend.app.cloud.schema.device.product import (
+    CreateProductParam,
+    ProductRefType,
+    ProductSortBy,
+    ProductSortOrder,
+    UpdateProductParam,
+)
 from backend.common.exception import errors
 from backend.common.pagination import paging_data
 
@@ -79,6 +85,13 @@ class ProductService:
         return product
 
     @staticmethod
+    async def get_product_detail(*, db: AsyncSession, pk: int):
+        product = await product_dao.increment_view_count(db, pk)
+        if product is None:
+            raise errors.NotFoundError(msg='商品不存在')
+        return product
+
+    @staticmethod
     async def get_product_list(
             *,
             db: AsyncSession,
@@ -87,6 +100,8 @@ class ProductService:
             ref_id: int | None = None,
             name: str | None = None,
             status: int | None = None,
+            sort: ProductSortBy = ProductSortBy.sort,
+            order: ProductSortOrder = ProductSortOrder.asc,
     ) -> dict[str, Any]:
         stmt = await product_dao.get_select(
             parent_id=parent_id,
@@ -94,6 +109,8 @@ class ProductService:
             ref_id=ref_id,
             name=ProductService._normalize_text(name),
             status=status,
+            sort=sort.value,
+            order=order.value,
         )
         return await paging_data(db, stmt)
 

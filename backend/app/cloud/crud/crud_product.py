@@ -20,6 +20,16 @@ class CRUDProduct(CRUDPlus[Product]):
         result = await db.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def increment_view_count(self, db: AsyncSession, pk: int) -> Product | None:
+        result = await db.execute(
+            sa.update(self.model)
+            .where(self.model.deleted == 0, self.model.id == pk)
+            .values(view_count=self.model.view_count + 1)
+        )
+        if result.rowcount == 0:
+            return None
+        return await self.get(db, pk)
+
     async def get_select(
             self,
             *,
@@ -28,6 +38,8 @@ class CRUDProduct(CRUDPlus[Product]):
             ref_id: int | None,
             name: str | None,
             status: int | None,
+            sort: str = 'sort',
+            order: str = 'asc',
     ) -> Select:
         stmt = sa.select(self.model).where(self.model.deleted == 0)
         if parent_id is not None:
@@ -40,7 +52,9 @@ class CRUDProduct(CRUDPlus[Product]):
             stmt = stmt.where(self.model.name.like(f'%{name}%'))
         if status is not None:
             stmt = stmt.where(self.model.status == status)
-        return stmt.order_by(self.model.sort.asc(), self.model.id.desc())
+        primary_column = self.model.view_count if sort == 'view_count' else self.model.sort
+        primary_order = primary_column.desc() if order == 'desc' else primary_column.asc()
+        return stmt.order_by(primary_order, self.model.id.desc())
 
     async def has_children(self, db: AsyncSession, *, parent_id: int) -> bool:
         stmt = sa.select(self.model.id).where(

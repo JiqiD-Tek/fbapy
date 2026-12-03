@@ -17,6 +17,20 @@ class ProductRefType(str, Enum):
     toy = 'toy'
 
 
+class ProductSortBy(str, Enum):
+    """商品列表排序字段。"""
+
+    sort = 'sort'
+    view_count = 'view_count'
+
+
+class ProductSortOrder(str, Enum):
+    """商品列表排序方向。"""
+
+    asc = 'asc'
+    desc = 'desc'
+
+
 PositiveProductRefId = Annotated[int, Field(gt=0)]
 
 
@@ -100,6 +114,7 @@ class ProductInfo(ProductReadSchemaBase):
     model_config = ConfigDict(from_attributes=True, frozen=True)
 
     id: int = Field(description='商品 ID')
+    view_count: int = Field(ge=0, description='商品详情访问次数')
 
 
 class GetProductDetail(ProductInfo):
