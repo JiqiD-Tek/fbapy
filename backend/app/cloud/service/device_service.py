@@ -21,9 +21,9 @@ from fastapi_pagination.api import create_page, resolve_params
 from backend.app.cloud.crud.crud_device import device_dao
 from backend.app.cloud.crud.crud_device import device_chat_dao
 from backend.app.cloud.crud.crud_user import user_dao
-from backend.app.cloud.model import Baby, Toy, Device, DeviceChat, User
+from backend.app.cloud.model import Baby, Toy, Device, User
 from backend.app.cloud.model.m2m import device_toy, user_device
-from backend.app.cloud.schema.device.device_chat import CreateDeviceChatParam, DeviceChatToyInfo, GetDeviceChatDetail
+from backend.app.cloud.schema.device.device_chat import DeviceChatToyInfo, GetDeviceChatDetail
 from backend.app.cloud.schema.device.device import (
     DeviceToyListItem,
     DeviceToyUnlockParam,
@@ -36,9 +36,6 @@ from backend.app.cloud.service.device.store import ShadowStore
 from backend.common.exception import errors
 from backend.common.pagination import paging_data
 from backend.database.redis import redis_client
-
-SHARED_BIND_MODELS = {'k11'}
-
 
 class DeviceService:
     """Device service"""
@@ -78,16 +75,45 @@ class DeviceService:
         if (device := await device_dao.get(db, obj.device_id)) is None:
             raise errors.NotFoundError(msg='设备不存在')
 
-        result = await db.execute(select(user_device.c.user_id).where(user_device.c.device_id == obj.device_id))
-        bound_user_ids = set(result.scalars().all())
+        result = await db.execute(
+            select(user_device.c.user_id, user_device.c.is_primary)
+            .where(user_device.c.device_id == obj.device_id)
+        )
+        bound_rows = result.all()
+        bound_user_ids = {int(row.user_id) for row in bound_rows}
         if obj.user_id in bound_user_ids:
+            if obj.is_primary:
+                await db.execute(
+                    update(user_device)
+                    .where(user_device.c.device_id == obj.device_id)
+                    .values(is_primary=False)
+                )
+                await db.execute(
+                    update(user_device)
+                    .where(
+                        user_device.c.device_id == obj.device_id,
+                        user_device.c.user_id == obj.user_id,
+                    )
+                    .values(is_primary=True)
+                )
             return None
 
-        allow_shared = (device.model or '').lower() in SHARED_BIND_MODELS
-        if bound_user_ids and not allow_shared:
-            raise errors.ConflictError(msg='该设备已绑定其他用户')
+        # 首个绑定用户自动成为额度主用户，后续用户只有显式传入 is_primary 才会切换主用户。
+        make_primary = obj.is_primary or not bound_rows
+        if make_primary:
+            await db.execute(
+                update(user_device)
+                .where(user_device.c.device_id == obj.device_id)
+                .values(is_primary=False)
+            )
 
-        await db.execute(insert(user_device), obj.model_dump())
+        await db.execute(
+            insert(user_device).values(
+                user_id=obj.user_id,
+                device_id=obj.device_id,
+                is_primary=make_primary,
+            )
+        )
         return None
 
     @staticmethod
@@ -115,23 +141,6 @@ class DeviceService:
         if not device:
             raise errors.NotFoundError(msg='设备不存在')
         return device
-
-    @staticmethod
-    async def create_chat(
-            *,
-            db: AsyncSession,
-            did: str,
-            obj: CreateDeviceChatParam,
-    ) -> None:
-        baby = await baby_service.get_by_device_did(db=db, did=did)
-        if baby is None:
-            return
-
-        payload = obj.model_dump()
-        payload['device_id'] = baby.device_id
-        payload['user_id'] = baby.user_id
-        payload['baby_id'] = baby.id
-        await device_chat_dao.create(db, DeviceChat(**payload))
 
     @classmethod
     async def get_chat_list(
@@ -181,13 +190,14 @@ class DeviceService:
         device = await DeviceService.get_by_did(db=db, did=did)
 
         user_stmt = (
-            select(User)
+            select(User, user_device.c.is_primary)
             .join(user_device, user_device.c.user_id == User.id)
             .where(user_device.c.device_id == device.id)
-            .limit(1)
+            .order_by(user_device.c.is_primary.desc(), user_device.c.created_time.asc(), User.id.asc())
         )
         user_result = await db.execute(user_stmt)
-        user = user_result.scalar_one_or_none()
+        user_rows = user_result.all()
+        user = user_rows[0][0] if user_rows else None
 
         return {
             'is_bound': user is not None,

@@ -78,6 +78,7 @@ class UserQuotaRecharge(Base):
             name='ck_user_quota_recharge_status',
         ),
         sa.CheckConstraint('amount_fen > 0', name='ck_user_quota_recharge_amount_positive'),
+        sa.CheckConstraint('credit_quantity > 0', name='ck_user_quota_recharge_credit_positive'),
         sa.Index('idx_quota_recharge_user_created', 'user_id', 'created_time'),
         sa.Index('idx_quota_recharge_status_created', 'status', 'created_time'),
         sa.Index('idx_quota_recharge_transaction_id', 'transaction_id'),
@@ -92,6 +93,7 @@ class UserQuotaRecharge(Base):
 
     description: Mapped[str] = mapped_column(sa.String(128), comment='充值商品描述')
     amount_fen: Mapped[int] = mapped_column(sa.BigInteger, comment='支付金额，人民币分')
+    credit_quantity: Mapped[int] = mapped_column(sa.BigInteger, comment='下单时确定的应到账额度，含赠送额度')
 
     status: Mapped[str] = mapped_column(
         sa.String(16), default=STATUS_PENDING, server_default=STATUS_PENDING,

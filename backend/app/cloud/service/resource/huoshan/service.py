@@ -32,7 +32,7 @@ from backend.app.cloud.schema.resource.huoshan import (
 )
 from backend.app.cloud.schema.resource.script import CreateScriptParam, ScriptLine, ScriptResourceType
 from backend.app.cloud.service.baby_service import baby_service
-from backend.app.cloud.service.device_usage_service import device_usage_service
+from backend.app.cloud.service.quota_service import quota_service
 from backend.app.cloud.service.toy_service import toy_service
 from backend.app.cloud.service.resource.song_service import song_service
 from backend.app.cloud.service.resource.script_service import script_service
@@ -627,7 +627,7 @@ class HuoshanVoiceService:
 
         try:
             async with async_db_session.begin() as db:
-                await device_usage_service.record_usage(
+                await quota_service.record_usage(
                     db=db,
                     did=result.device_did,
                     event_type='STORY',
@@ -851,7 +851,7 @@ class HuoshanVoiceService:
     ) -> HuoshanToyStoryScriptResult:
         baby_id = None
         if device_did is not None:
-            await device_usage_service.ensure_quota_available(db=db, did=device_did)
+            await quota_service.ensure_quota_available(db=db, did=device_did)
             baby = await baby_service.get_by_device_did(db=db, did=device_did)
             if baby is None:
                 raise errors.RequestError(msg='当前设备未绑定宝宝')

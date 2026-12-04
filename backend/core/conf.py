@@ -59,11 +59,6 @@ class Settings(BaseSettings):
     DATABASE_CHARSET: str = 'utf8mb4'
     DATABASE_PK_MODE: Literal['autoincrement', 'snowflake'] = 'autoincrement'
 
-    # 设备共享 AI 额度周期：DAY 按日，WEEK 按自然周（周一开始）。
-    DEVICE_USAGE_TYPE: Literal['DAY', 'WEEK'] = 'DAY'
-    # 每个周期的共享 AI 额度；1 元成本对应 100 万用量单位，None 表示不限制。
-    DEVICE_AI_QUOTA: int | None = Field(None, ge=0)
-
     # .env Redis
     REDIS_HOST: str
     REDIS_PORT: int

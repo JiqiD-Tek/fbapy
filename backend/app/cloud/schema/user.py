@@ -1,4 +1,4 @@
-# -*- coding: UTF-8 -*-
+﻿# -*- coding: UTF-8 -*-
 """
 @Project : fbapy
 @File    : user.py
@@ -105,6 +105,7 @@ class UserDeviceParam(SchemaBase):
 
     user_id: int = Field(description='用户 ID')
     device_id: int = Field(description='设备 ID')
+    is_primary: bool = Field(False, description='是否设为设备额度主用户')
 
 
 class UpdateUserParam(SchemaBase):

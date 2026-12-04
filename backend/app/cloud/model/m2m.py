@@ -1,4 +1,4 @@
-import sqlalchemy as sa
+﻿import sqlalchemy as sa
 
 from backend.common.model import MappedBase, TimeZone
 from backend.utils.timezone import timezone
@@ -15,9 +15,14 @@ user_device = sa.Table(
         'device_id', sa.BigInteger, sa.ForeignKey('u_device.id', ondelete='CASCADE'),
         nullable=False, comment='设备 ID',
     ),
+    sa.Column(
+        'is_primary', sa.Boolean, nullable=False, default=False, server_default=sa.false(),
+        comment='是否为设备额度主用户',
+    ),
     sa.Column('created_time', TimeZone, nullable=False, default=timezone.now, comment='创建时间'),
     sa.UniqueConstraint('user_id', 'device_id', name='uq_user_device_user_id_device_id'),
     sa.Index('idx_user_device_device_id', 'device_id'),
+    sa.Index('idx_user_device_device_primary', 'device_id', 'is_primary'),
 )
 
 device_toy = sa.Table(
