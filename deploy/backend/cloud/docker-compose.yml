@@ -44,6 +44,23 @@ services:
     networks:
       - fba-network
 
+  fba_mongodb:
+      image: mongo:8.0
+      container_name: mongodb
+      restart: always
+      cpus: 1.5
+      mem_limit: 2048m
+      ports:
+        - "${DOCKER_MAP_MONGODB_PORT:-27017}:27017"
+      environment:
+        MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME}
+        MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
+        TZ: Asia/Shanghai
+      volumes:
+        - ${DATA_ROOT}/mongodb/data:/data/db
+      networks:
+        - fba-network
+
   fba_rabbitmq:
     hostname: rabbitmq
     image: rabbitmq:3.9.7-management
@@ -59,31 +76,6 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS}
     volumes:
       - ${DATA_ROOT}/rabbitmq:/var/lib/rabbitmq
-    networks:
-      - fba-network
-
-  fba_tsdb:
-    image: tdengine/tsdb:latest
-    container_name: fba_tsdb
-    hostname: tsdb
-    restart: always
-    cpus: 1.5
-    mem_limit: 2048m
-    ports:
-      - "${DOCKER_MAP_TSDB_PORT_6030:-6030}:6030"
-      - "${DOCKER_MAP_TSDB_PORT_6041:-6041}:6041"
-      - "${DOCKER_MAP_TSDB_PORT_6043:-6043}:6043"
-      - "${DOCKER_MAP_TSDB_PORT_6060:-6060}:6060"
-      - "${DOCKER_MAP_TSDB_PORT_RANGE_TCP:-6044-6049}:6044-6049"
-      - "${DOCKER_MAP_TSDB_PORT_RANGE_UDP:-6044-6045}:6044-6045/udp"
-    environment:
-      TZ: Asia/Shanghai
-      TAOS_ROOT_PASSWORD: ${TSDB_ROOT_PASSWORD}
-      EXPLORER_SKIP_REGISTER: ${TSDB_EXPLORER_SKIP_REGISTER:-true}
-    volumes:
-      - ${DATA_ROOT}/tdengine/log:/var/log/taos
-      - ${DATA_ROOT}/tdengine/data:/var/lib/taos
-      - /etc/localtime:/etc/localtime:ro
     networks:
       - fba-network
 

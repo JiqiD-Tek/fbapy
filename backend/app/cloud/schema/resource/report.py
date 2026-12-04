@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pydantic import Field
 
+from backend.app.cloud.schema.device.toy import GetToyDetail
 from backend.common.schema import SchemaBase
 
 
@@ -44,11 +45,11 @@ class PlaybackStat(SchemaBase):
 
 class ReportOverview(SchemaBase):
     current_week_chat_count: int = Field(0, description='本周 AI 对话次数')
-    current_week_favorite_toy_id: int | None = Field(None, description='本周最常互动的玩偶 ID，无互动记录时为 null')
+    current_week_favorite_toy: GetToyDetail | None = Field(None, description='本周最常互动的玩偶信息，无互动记录时为 null')
     current_week_play_count: int = Field(0, description='本周播放次数')
     current_week_create_count: int = Field(0, description='本周 AI 剧本创作数量')
     previous_week_chat_count: int = Field(0, description='上周 AI 对话次数')
-    previous_week_favorite_toy_id: int | None = Field(None, description='上周最常互动的玩偶 ID，无互动记录时为 null')
+    previous_week_favorite_toy: GetToyDetail | None = Field(None, description='上周最常互动的玩偶信息，无互动记录时为 null')
     previous_week_play_count: int = Field(0, description='上周播放次数')
     previous_week_create_count: int = Field(0, description='上周 AI 剧本创作数量')
 

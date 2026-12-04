@@ -17,8 +17,10 @@ from typing import Any, ClassVar, TypeVar
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.cloud.crud.crud_device import device_chat_dao
+from backend.app.cloud.crud.crud_toy import toy_dao
 from backend.app.cloud.crud.resource.crud_script import script_dao
 from backend.app.cloud.model import Baby
+from backend.app.cloud.schema.device.toy import GetToyDetail
 from backend.app.cloud.schema.resource.report import (
     PlaybackStat,
     ReportFeedback,
@@ -357,6 +359,16 @@ AI 故事创作主题：{encode(previous_week_story_topics)}
 
         current_week_usage = self._build_llm_usage(current_data['daily_stats'])
         previous_week_usage = self._build_llm_usage(previous_data['daily_stats'])
+        current_week_favorite_toy_id = self._favorite_toy(current_data['toy_counts'])
+        previous_week_favorite_toy_id = self._favorite_toy(previous_data['toy_counts'])
+        favorite_toys = await self._query_favorite_toys(
+            db=db,
+            toy_ids=[
+                toy_id
+                for toy_id in (current_week_favorite_toy_id, previous_week_favorite_toy_id)
+                if toy_id is not None
+            ],
+        )
 
         has_source_records = any((
             current_week_user_messages,
@@ -385,11 +397,11 @@ AI 故事创作主题：{encode(previous_week_story_topics)}
         return UsageReport(
             overview=ReportOverview(
                 current_week_chat_count=current_week_usage['overview']['chat_count'],
-                current_week_favorite_toy_id=self._favorite_toy(current_data['toy_counts']),
+                current_week_favorite_toy=favorite_toys.get(current_week_favorite_toy_id),
                 current_week_play_count=current_week_usage['overview']['play_count'],
                 current_week_create_count=current_week_usage['overview']['create_count'],
                 previous_week_chat_count=previous_week_usage['overview']['chat_count'],
-                previous_week_favorite_toy_id=self._favorite_toy(previous_data['toy_counts']),
+                previous_week_favorite_toy=favorite_toys.get(previous_week_favorite_toy_id),
                 previous_week_play_count=previous_week_usage['overview']['play_count'],
                 previous_week_create_count=previous_week_usage['overview']['create_count'],
             ),
@@ -600,6 +612,24 @@ AI 故事创作主题：{encode(previous_week_story_topics)}
     @staticmethod
     def _favorite_toy(toy_counts: dict[int, int]) -> int | None:
         return min(toy_counts, key=lambda toy_id: (-toy_counts[toy_id], toy_id), default=None)
+
+    @classmethod
+    async def _query_favorite_toys(
+            cls,
+            *,
+            db: AsyncSession,
+            toy_ids: list[int],
+    ) -> dict[int, GetToyDetail]:
+        ordered_toy_ids = list(dict.fromkeys(toy_ids))
+        if not ordered_toy_ids:
+            return {}
+
+        try:
+            toys = await toy_dao.get_by_ids(db, ids=ordered_toy_ids, enabled_only=False)
+            return {int(toy.id): GetToyDetail.model_validate(toy) for toy in toys}
+        except Exception as exc:
+            log.warning('查询报告中的玩偶信息失败，错误={}', exc)
+            return {}
 
     @classmethod
     async def _query_generated_scripts(
