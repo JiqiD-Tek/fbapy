@@ -46,7 +46,7 @@ services:
 
   fba_mongodb:
       image: mongo:8.0
-      container_name: mongodb
+      container_name: fba_mongodb
       restart: always
       cpus: 1.5
       mem_limit: 2048m
