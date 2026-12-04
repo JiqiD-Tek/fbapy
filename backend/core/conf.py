@@ -78,23 +78,15 @@ class Settings(BaseSettings):
     # HTTP 缓存
     HTTP_CACHE_TTL: int = 300  # 5 分钟
 
-    # TSDB
-    TSDB_ENABLED: bool = False
-    TSDB_SCHEME: Literal['http', 'https'] = 'http'
-    TSDB_HOST: str = '127.0.0.1'
-    TSDB_PORT: int = 6041
-    TSDB_USER: str = 'root'
-    TSDB_PASSWORD: str = ''
-    TSDB_DATABASE: str = 'fba'
-    TSDB_TIMEOUT_SECONDS: float = 10.0
-    TSDB_KEEP_DAYS: int = 90
-    TSDB_MAX_CONCURRENCY: int = 1
-
-    TSDB_WRITE_WORKERS: int = 1
-    TSDB_WRITE_QUEUE_MAXSIZE: int = 20000
-    TSDB_WRITE_BATCH_SIZE: int = 200
-    TSDB_WRITE_BATCH_MAX_WAIT_SECONDS: float = 0.1
-    TSDB_WRITE_ENQUEUE_TIMEOUT_SECONDS: float = 0.2
+    # MongoDB
+    MONGODB_ENABLED: bool = False
+    MONGODB_HOST: str = '127.0.0.1'
+    MONGODB_PORT: int = 27017
+    MONGODB_USER: str = ''
+    MONGODB_PASSWORD: str = ''
+    MONGODB_AUTH_SOURCE: str = 'admin'
+    MONGODB_DATABASE: str = 'fba'
+    MONGODB_TIMEOUT_SECONDS: float = 10.0
 
     # .env Snowflake
     SNOWFLAKE_ENABLED: bool = False

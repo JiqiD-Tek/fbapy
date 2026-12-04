@@ -14,8 +14,8 @@ from pydantic import Field
 from backend.common.schema import SchemaBase
 
 
-class TSDBEventDetail(SchemaBase):
-    """TSDB 事件详情。"""
+class MongoEventDetail(SchemaBase):
+    """MongoDB 事件详情。"""
 
     ts: datetime | str | int | None = Field(None, description='事件时间')
     event_id: str | None = Field(None, description='事件 ID')
@@ -26,13 +26,13 @@ class TSDBEventDetail(SchemaBase):
     payload: str | None = Field(None, description='事件负载')
 
 
-class TSDBUsageDetail(SchemaBase):
-    """TSDB 使用记录。"""
+class MongoUsageDetail(SchemaBase):
+    """MongoDB 使用记录。"""
 
-    enabled: bool = Field(description='TSDB 是否启用')
-    ready: bool = Field(description='TSDB 是否已就绪')
-    error: str | None = Field(None, description='TSDB 查询错误')
-    items: list[TSDBEventDetail] = Field(default_factory=list, description='TSDB 事件列表')
+    enabled: bool = Field(description='MongoDB 是否启用')
+    ready: bool = Field(description='MongoDB 是否已就绪')
+    error: str | None = Field(None, description='MongoDB 查询错误')
+    items: list[MongoEventDetail] = Field(default_factory=list, description='MongoDB 事件列表')
 
 
 class VikingMemorySectionDetail(SchemaBase):

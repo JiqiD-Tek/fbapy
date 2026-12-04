@@ -11,7 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Path, Query, Request
 
 from backend.app.cloud.schema.baby import CreateBabyParam, GetBabyDetail, UpdateBabyParam
-from backend.app.cloud.schema.usage import TSDBUsageDetail, VikingUsageDetail
+from backend.app.cloud.schema.usage import MongoUsageDetail, VikingUsageDetail
 from backend.app.cloud.service.usage_service import usage_service
 from backend.app.cloud.service.baby_service import baby_service
 from backend.common.pagination import DependsPagination, PageData
@@ -113,18 +113,18 @@ async def get_viking(
     return response_base.success(data=data)
 
 
-@router.get('/{pk}/tsdb', summary='获取宝宝的 TSDB 数据', dependencies=[DependsJwtAuth])
+@router.get('/{pk}/tsdb', summary='获取宝宝的 MongoDB 数据', dependencies=[DependsJwtAuth])
 async def get_tsdb(
         request: Request,
         db: CurrentSession,
         pk: Annotated[int, Path(description='宝宝 ID')],
-        start_time: Annotated[str | None, Query(description='TSDB 查询开始时间')] = None,
-        end_time: Annotated[str | None, Query(description='TSDB 查询结束时间')] = None,
-        category: Annotated[str | None, Query(description='TSDB 事件分类')] = None,
-        service: Annotated[str | None, Query(description='TSDB 服务来源')] = None,
-        limit: Annotated[int, Query(description='TSDB 返回条数', ge=1, le=50000)] = 100,
-) -> ResponseSchemaModel[TSDBUsageDetail]:
-    data = await usage_service.query_tsdb(
+        start_time: Annotated[str | None, Query(description='MongoDB 查询开始时间')] = None,
+        end_time: Annotated[str | None, Query(description='MongoDB 查询结束时间')] = None,
+        category: Annotated[str | None, Query(description='MongoDB 事件分类')] = None,
+        service: Annotated[str | None, Query(description='MongoDB 服务来源')] = None,
+        limit: Annotated[int, Query(description='MongoDB 返回条数', ge=1, le=50000)] = 100,
+) -> ResponseSchemaModel[MongoUsageDetail]:
+    data = await usage_service.query_mongodb(
         db=db,
         user_id=request.user.id,
         baby_id=pk,

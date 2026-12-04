@@ -2,7 +2,7 @@ import asyncio
 import os
 
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 
 import socketio
 
@@ -29,7 +29,7 @@ from backend.common.response.response_code import StandardResponseCode
 from backend.core.conf import settings
 from backend.core.path_conf import STATIC_DIR, UPLOAD_DIR
 from backend.database.db import create_tables, dispose_database
-from backend.database.tsdb import tsdb
+from backend.database.mongo import mongo
 from backend.database.redis import get_fba_redis, redis_client
 from backend.middleware.access_middleware import AccessMiddleware
 from backend.middleware.i18n_middleware import I18nMiddleware
@@ -45,6 +45,13 @@ from backend.utils.snowflake import snowflake
 from backend.utils.trace_id import OtelTraceIdPlugin
 
 
+async def _stop_opera_log(task: asyncio.Task) -> None:
+    if not task.done():
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
 @lifespan_manager.register
 @asynccontextmanager
 async def register_init(app: FastAPI) -> AsyncGenerator[None, None]:
@@ -54,58 +61,28 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None, None]:
     :param app: FastAPI 应用实例
     :return:
     """
-    # 创建数据库表
-    await create_tables()
+    async with AsyncExitStack() as resources:
+        resources.push_async_callback(dispose_database)
+        await create_tables()
 
-    # 初始化 redis
-    await redis_client.init()
+        await redis_client.init()
+        resources.push_async_callback(redis_client.aclose)
 
-    # 初始化 TSDB
-    await tsdb.init()
+        await mongo.init()
+        resources.push_async_callback(mongo.aclose)
+        await EventStore.create_indexes()
 
-    # 初始化 snowflake 节点
-    if settings.SNOWFLAKE_ENABLED or settings.DATABASE_PK_MODE == 'snowflake':
-        await snowflake.init()
-
-    # 创建操作日志任务
-    opera_log_task = asyncio.create_task(OperaLogMiddleware.consumer())
-
-    # 启动 TSDB 批量写入器
-    await EventStore.start()
-
-    # 初始化mqtt连接
-    mqtt_client = await init_mqtt()
-    await mqtt_consumer.register(mqtt_client)
-
-    try:
-        yield
-    finally:
-        # 关闭 mqtt 连接
-        await close_mqtt()
-
-        # 关闭 TSDB 批量写入器
-        await EventStore.shutdown()
-
-        # 取消操作日志任务
-        if not opera_log_task.done():
-            opera_log_task.cancel()
-            try:
-                await opera_log_task
-            except asyncio.CancelledError:
-                pass
-
-        # 释放 snowflake 节点
         if settings.SNOWFLAKE_ENABLED or settings.DATABASE_PK_MODE == 'snowflake':
-            await snowflake.shutdown()
+            await snowflake.init()
+            resources.push_async_callback(snowflake.shutdown)
 
-        # 关闭 TSDB 连接
-        await tsdb.aclose()
+        opera_log_task = asyncio.create_task(OperaLogMiddleware.consumer())
+        resources.push_async_callback(_stop_opera_log, opera_log_task)
 
-        # 关闭 redis 连接
-        await redis_client.aclose()
-
-        # 释放数据库连接池
-        await dispose_database()
+        mqtt_client = await init_mqtt()
+        resources.push_async_callback(close_mqtt)
+        await mqtt_consumer.register(mqtt_client)
+        yield
 
 
 def register_app() -> FastAPI:

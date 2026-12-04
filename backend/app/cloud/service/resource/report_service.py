@@ -301,7 +301,7 @@ class ReportService:
 4. 宝宝画像记忆用于补充了解兴趣、偏好和成长表现，但不能替代对应时间段内的实际使用统计。
 
 【数据来源与事实边界】
-- 使用统计来自时序数据库。
+- 使用统计来自设备事件记录。
 - 用户聊天内容每条包含 time 和 content。
 - 故事创作主题每条包含 time 和 topic。
 - 宝宝画像记忆已按照本周和上周的时间范围分别查询。
@@ -484,7 +484,7 @@ AI 故事创作主题：{encode(previous_week_story_topics)}
                 limit=cls.REPORT_QUERY_LIMIT,
             )
         except Exception as exc:
-            log.warning('查询时序数据库使用记录失败，宝宝 ID={}，错误={}', baby_id, exc)
+            log.warning('查询设备事件记录失败，宝宝 ID={}，错误={}', baby_id, exc)
             return []
 
     @classmethod

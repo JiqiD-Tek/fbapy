@@ -17,19 +17,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.cloud.service.baby_service import baby_service
 from backend.app.cloud.service.device_service import device_service
 from backend.app.cloud.schema.usage import (
-    TSDBEventDetail,
-    TSDBUsageDetail,
+    MongoEventDetail,
+    MongoUsageDetail,
     VikingUsageDetail,
     VikingMemorySectionDetail,
 )
 from backend.app.cloud.telemetry.event_store import EventStore
 from backend.common.exception import errors
 from backend.common.providers.viking_memory import viking_memory_client
-from backend.database.tsdb import tsdb
+from backend.core.conf import settings
+from backend.database.mongo import mongo
 
 
 class UsageService:
-    """聚合宝宝的 TSDB 使用记录和 Viking 数据。"""
+    """聚合宝宝的 MongoDB 使用记录和 Viking 数据。"""
 
     @staticmethod
     async def _query_viking_events(
@@ -140,7 +141,7 @@ class UsageService:
         )
 
     @staticmethod
-    async def query_tsdb(
+    async def query_mongodb(
             *,
             db: AsyncSession,
             user_id: int,
@@ -150,7 +151,7 @@ class UsageService:
             category: str | None,
             service: str | None,
             limit: int = 100,
-    ) -> TSDBUsageDetail:
+    ) -> MongoUsageDetail:
         baby = await baby_service.get(db=db, user_id=user_id, pk=baby_id)
         if baby.device_id is None:
             raise errors.RequestError(msg='宝宝未绑定设备')
@@ -166,17 +167,17 @@ class UsageService:
                 service=service,
                 limit=limit,
             )
-            items = [TSDBEventDetail.model_validate(row) for row in rows]
-            return TSDBUsageDetail(
-                enabled=tsdb.enabled,
-                ready=tsdb.read_ready,
+            items = [MongoEventDetail.model_validate(row) for row in rows]
+            return MongoUsageDetail(
+                enabled=settings.MONGODB_ENABLED,
+                ready=mongo.ready,
                 error=None,
                 items=items,
             )
         except Exception as exc:
-            return TSDBUsageDetail(
-                enabled=tsdb.enabled,
-                ready=tsdb.read_ready,
+            return MongoUsageDetail(
+                enabled=settings.MONGODB_ENABLED,
+                ready=mongo.ready,
                 error=str(exc),
                 items=[],
             )
