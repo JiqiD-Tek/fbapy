@@ -113,8 +113,8 @@ async def get_viking(
     return response_base.success(data=data)
 
 
-@router.get('/{pk}/tsdb', summary='获取宝宝的 MongoDB 数据', dependencies=[DependsJwtAuth])
-async def get_tsdb(
+@router.get('/{pk}/event', summary='获取宝宝的设备事件记录', dependencies=[DependsJwtAuth])
+async def get_event(
         request: Request,
         db: CurrentSession,
         pk: Annotated[int, Path(description='宝宝 ID')],

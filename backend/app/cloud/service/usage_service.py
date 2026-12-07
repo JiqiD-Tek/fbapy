@@ -22,7 +22,7 @@ from backend.app.cloud.schema.usage import (
     VikingUsageDetail,
     VikingMemorySectionDetail,
 )
-from backend.app.cloud.telemetry.event_store import EventStore
+from backend.app.cloud.service.device.store.event_store import event_store
 from backend.common.exception import errors
 from backend.common.providers.viking_memory import viking_memory_client
 from backend.core.conf import settings
@@ -158,7 +158,7 @@ class UsageService:
 
         device = await device_service.get(db=db, user_id=user_id, pk=baby.device_id)
         try:
-            rows = await EventStore.query(
+            rows = await event_store.query_events(
                 model=device.model,
                 baby_id=baby_id,
                 start_time=start_time,

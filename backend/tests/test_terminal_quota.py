@@ -1,20 +1,24 @@
 import asyncio
+import json
+from copy import deepcopy
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, func, select
+from sqlalchemy import Text, delete, func, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.schema import CreateTable
 
 from backend.app.cloud.api.v1.terminal import router
-from backend.app.cloud.model import Baby, Device, DeviceChat, User, UserQuota, UserQuotaChange, UserQuotaRecharge
+from backend.app.cloud.model import Baby, Device, Toy, User, UserQuota, UserQuotaChange, UserQuotaRecharge
 from backend.app.cloud.model.m2m import user_device
 from backend.app.cloud.schema.user import AuthLoginParam, DeviceAuthParam, GetUserInfoDetail, UserDeviceParam
 from backend.app.cloud.service.auth_service import auth_service
 from backend.app.cloud.service.device_service import device_service
+from backend.app.cloud.service.device.store.event_store import event_store
 from backend.app.cloud.service.quota_service import UsageCalculator, quota_service
 from backend.common.exception import errors
 from backend.common.providers.wechat_pay import wechat_pay_service_v3 as pay
@@ -22,6 +26,65 @@ from backend.common.security.auth import DependsDeviceAuth
 from backend.common.security.jwt import DependsJwtAuth
 from backend.core.conf import settings
 from backend.database.db import get_db, get_db_transaction
+from backend.database.mongo import mongo
+from backend.scripts import migrate_device_chats
+
+
+class MemoryCursor:
+    def __init__(self, rows):
+        self.rows = deepcopy(rows)
+
+    def sort(self, fields):
+        for key, direction in reversed(fields):
+            self.rows.sort(key=lambda row: row[key], reverse=direction == -1)
+        return self
+
+    def skip(self, amount):
+        self.rows = self.rows[amount:]
+        return self
+
+    def limit(self, amount):
+        self.rows = self.rows[:amount]
+        return self
+
+    async def to_list(self):
+        return deepcopy(self.rows)
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if not self.rows:
+            raise StopAsyncIteration
+        return self.rows.pop(0)
+
+
+class MemoryCollection:
+    def __init__(self):
+        self.documents = {}
+        self.fail_next = False
+
+    async def update_one(self, filters, update, upsert):
+        if self.fail_next:
+            self.fail_next = False
+            raise ConnectionError('MongoDB unavailable')
+        self.documents.setdefault(filters['_id'], deepcopy(update['$setOnInsert']))
+
+    def find(self, filters, projection=None):
+        rows = []
+        for document in self.documents.values():
+            matches = True
+            for key, value in filters.items():
+                if isinstance(value, dict):
+                    matches = matches and value['$gte'] <= document[key] < value['$lt']
+                else:
+                    matches = matches and document.get(key) == value
+            if matches:
+                rows.append(document)
+        return MemoryCursor(rows)
+
+    async def count_documents(self, filters):
+        return len((await self.find(filters).to_list()))
 
 
 @pytest.mark.parametrize(('seconds', 'inputs', 'outputs', 'quantity'), [
@@ -39,9 +102,16 @@ def test_device_settlement_and_payment(monkeypatch):
 
 async def exercise_quota(monkeypatch):
     monkeypatch.setattr(settings, 'QUOTA_INITIAL_QUANTITY', 250)
+    collection = MemoryCollection()
+    def chat_collection(name):
+        assert name == 'js61_chats'
+        return collection
+
+    monkeypatch.setattr(mongo, 'collection', chat_collection)
+    monkeypatch.setattr(Toy.__table__.c.system_prompt, 'type', Text())
     engine = create_async_engine('sqlite+aiosqlite://')
     sessions = async_sessionmaker(engine, expire_on_commit=False)
-    tables = [User, Device, Baby, DeviceChat, UserQuota, UserQuotaChange, UserQuotaRecharge]
+    tables = [User, Device, Baby, Toy, UserQuota, UserQuotaChange, UserQuotaRecharge]
     async with engine.begin() as conn:
         for table in [*(model.__table__ for model in tables), user_device]:
             ddl = str(CreateTable(table).compile(dialect=conn.dialect))
@@ -72,7 +142,11 @@ async def exercise_quota(monkeypatch):
 
     app = FastAPI()
     app.include_router(router)
-    app.dependency_overrides[get_db] = session
+    async def read_session():
+        async with sessions() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = read_session
     app.dependency_overrides[get_db_transaction] = session
     app.dependency_overrides[DependsDeviceAuth.dependency] = lambda: DeviceAuthParam.model_validate(
         {'did': 'D', 'mac': 'mac', 'sn': 'sn', 'model': 'js61'}
@@ -105,6 +179,15 @@ async def exercise_quota(monkeypatch):
             await db.execute(delete(user_device).where(
                 user_device.c.device_id == device.id, user_device.c.user_id == owner.id,
             ))
+        # SQL 已提交后模拟 MongoDB 故障，重试需要补写而非再次扣费。
+        collection.fail_next = True
+        with pytest.raises(errors.GatewayError):
+            await client.post('/quota/device/usage', json={**body, 'content': content})
+        async with sessions() as db:
+            assert (await db.scalar(select(UserQuota).where(UserQuota.user_id == owner.id))).balance_quantity == 692
+            first_change = await db.scalar(select(UserQuotaChange).where(UserQuotaChange.business_key == 'chat-1'))
+            settled_at = first_change.created_time
+        assert collection.documents == {}
         for _ in range(2):
             response = await client.post('/quota/device/usage', json={**body, 'content': content})
             data = response.raise_for_status().json()['data']
@@ -114,10 +197,23 @@ async def exercise_quota(monkeypatch):
             await client.post('/quota/device/usage', json={**body, 'content': content, 'tts_characters': 2})
 
         async with sessions.begin() as db:
-            assert await db.scalar(select(func.count()).select_from(DeviceChat)) == 1
-            chat = await db.scalar(select(DeviceChat))
-            assert chat.user_id == other.id and chat.content == content
+            assert len(collection.documents) == 1
+            chat = collection.documents['chat:chat-1']
+            assert chat['user_id'] == other.id and chat['content'] == content
+            assert chat['created_time'] == settled_at
+            assert set(chat) == {'_id', 'did', 'user_id', 'baby_id', 'content', 'created_time'}
             assert await db.scalar(select(func.count()).select_from(UserQuotaChange).where(UserQuotaChange.user_id == owner.id)) == 1
+        chat_page = (await client.get(f'/device/{device.id}/chat')).raise_for_status().json()['data']
+        assert chat_page['total'] == 1 and chat_page['items'][0]['did'] == 'D'
+        assert chat_page['items'][0]['id'] == 'chat:chat-1'
+        report_rows = await event_store.query_chats(
+            baby_id=chat['baby_id'], start_time=settled_at - timedelta(seconds=1),
+            end_time=settled_at + timedelta(seconds=1),
+        )
+        assert report_rows == [(settled_at, content)]
+        assert await event_store.query_chats(
+            baby_id=chat['baby_id'], start_time=settled_at - timedelta(seconds=1), end_time=settled_at,
+        ) == []
         next_quota = (await client.get('/quota/device')).raise_for_status().json()['data']
         assert str(next_quota['user']['id']) == str(other.id)
         assert next_quota['balance_quantity'] == 250
@@ -175,7 +271,7 @@ async def exercise_quota(monkeypatch):
             )).all()
             assert [record.quantity_delta for record in usage_records] == [-100, 0]
             assert all(record.usage_metrics == metrics and record.balance_after == 0 for record in usage_records)
-            assert await db.scalar(select(func.count()).select_from(DeviceChat)) == 3
+            assert len(collection.documents) == 3
             account = await db.scalar(select(UserQuota).where(UserQuota.user_id == limited_user.id))
             account.balance_quantity = 50
         # 零扣费事件已记账，充值后重试也不能再次扣款或重复保存聊天。
@@ -195,6 +291,34 @@ async def exercise_quota(monkeypatch):
                 UserQuotaChange.user_id == limited_user.id, UserQuotaChange.change_type == 'STORY',
             ).order_by(UserQuotaChange.id))).all()
             assert [record.quantity_delta for record in story_records] == [-50, 0]
-            assert await db.scalar(select(func.count()).select_from(DeviceChat)) == 3
+            assert len(collection.documents) == 3
+
+    # 旧表导入保留内容和时间，重复执行不产生第二份文档。
+    async with sessions.begin() as db:
+        await db.execute(text("""
+            CREATE TABLE u_device_chat (
+                id INTEGER PRIMARY KEY, device_id INTEGER, user_id INTEGER, baby_id INTEGER,
+                content TEXT, created_time DATETIME, deleted INTEGER DEFAULT 0
+            )
+        """))
+        await db.execute(text("""
+            INSERT INTO u_device_chat (id, device_id, user_id, baby_id, content, created_time, deleted)
+            VALUES (:id, :device_id, :user_id, :baby_id, :content, :created_time, :deleted)
+        """), [
+            {'id': record_id, 'device_id': device.id, 'user_id': other.id, 'baby_id': chat['baby_id'],
+             'content': json.dumps(content), 'created_time': settled_at.replace(tzinfo=None), 'deleted': deleted}
+            for record_id, deleted in [(1, 0), (2, 2)]
+        ])
+    monkeypatch.setattr(migrate_device_chats, 'async_db_session', sessions)
+    monkeypatch.setattr(migrate_device_chats, 'dispose_database', AsyncMock())
+    monkeypatch.setattr(mongo, 'init', AsyncMock())
+    monkeypatch.setattr(mongo, 'aclose', AsyncMock())
+    monkeypatch.setattr(type(mongo), 'ready', property(lambda self: True))
+    for _ in range(2):
+        await migrate_device_chats.migrate()
+    assert len(collection.documents) == 4
+    assert collection.documents['legacy:1']['content'] == content
+    assert collection.documents['legacy:1']['created_time'] == settled_at
+    assert 'legacy:2' not in collection.documents
 
     await engine.dispose()

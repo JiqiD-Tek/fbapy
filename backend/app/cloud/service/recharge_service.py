@@ -103,7 +103,7 @@ class RechargeService:
 
     @staticmethod
     async def _credit_recharge(db: AsyncSession, recharge: UserQuotaRecharge) -> None:
-        quota = await quota_service.get_or_create_account(db, recharge.user_id)
+        quota = await quota_service.get_or_create_user_quota(db, recharge.user_id)
         quota.balance_quantity += recharge.credit_quantity
         db.add(UserQuotaChange(
             user_id=recharge.user_id,

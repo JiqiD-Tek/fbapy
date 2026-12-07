@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 import weakref
 
-from backend.app.cloud.service.device.store import ShadowStore
+from backend.app.cloud.service.device.store.snap_store import SnapStore
 from backend.app.cloud.service.device.topic import MQTTEventRoute, normalize_mqtt_payload, parse_mqtt_topic
-from backend.app.cloud.telemetry.event_store import EventStore
+from backend.app.cloud.service.device.store.event_store import event_store
 from backend.common.log import log
 from backend.common.mqtt import MQTTClient, MQTTMessageContext
 from backend.core.conf import settings
@@ -67,7 +67,7 @@ class MQTTConsumer:
     ) -> None:
         try:
             normalized_payload = normalize_mqtt_payload(payload)
-            await ShadowStore.update(
+            await SnapStore.update(
                 route=route,
                 payload=normalized_payload,
                 timestamp=message_ctx.timestamp,
@@ -83,7 +83,7 @@ class MQTTConsumer:
             message_ctx: MQTTMessageContext,
     ) -> None:
         try:
-            await ShadowStore.touch(
+            await SnapStore.touch(
                 route=route,
                 timestamp=message_ctx.timestamp,
             )
@@ -91,7 +91,7 @@ class MQTTConsumer:
             log.debug(f'更新设备状态时间戳失败: {exc}', exc_info=True)
 
         try:
-            await EventStore.insert(message_ctx, payload=payload)
+            await event_store.insert_event(message_ctx, payload=payload)
         except Exception as exc:
             log.debug(f'保存历史消息失败: {exc}', exc_info=True)
 

@@ -6,8 +6,6 @@
 @Date    : 2025/11/25 10:41
 """
 
-from typing import Any
-
 import sqlalchemy as sa
 
 from sqlalchemy.orm import Mapped, mapped_column
@@ -29,21 +27,3 @@ class Device(Base):
     name: Mapped[str | None] = mapped_column(sa.String(128), default=None, comment='设备名称')
     firmware: Mapped[str | None] = mapped_column(sa.String(64), default=None, comment='固件版本')
     hardware: Mapped[str | None] = mapped_column(sa.String(64), default=None, comment='硬件版本')
-
-
-class DeviceChat(Base):
-    """设备聊天记录表"""
-
-    __tablename__ = 'u_device_chat'
-    __table_args__ = (
-        sa.Index('idx_device_chat_device_time', 'device_id', 'created_time'),
-        sa.Index('idx_device_chat_user_time', 'user_id', 'created_time'),
-        sa.Index('idx_device_chat_baby_time', 'baby_id', 'created_time'),
-        {'comment': '设备聊天记录表'},
-    )
-
-    id: Mapped[id_key] = mapped_column(init=False)
-    device_id: Mapped[int] = mapped_column(sa.BigInteger, comment='设备ID')
-    content: Mapped[dict[str, Any]] = mapped_column(sa.JSON, comment='聊天内容')
-    user_id: Mapped[int | None] = mapped_column(sa.BigInteger, default=None, comment='用户ID')
-    baby_id: Mapped[int | None] = mapped_column(sa.BigInteger, default=None, comment='宝宝ID')

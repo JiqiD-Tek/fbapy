@@ -1,11 +1,14 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import uuid
 
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
+
+from fastapi_pagination.api import create_page, resolve_params
+from pymongo.asynchronous.collection import AsyncCollection
+from pymongo.errors import DuplicateKeyError
 
 from backend.app.cloud.service.baby_service import baby_service
 from backend.app.cloud.service.device.topic import MQTTEventRoute, parse_mqtt_topic
@@ -19,11 +22,12 @@ if TYPE_CHECKING:
 
 
 class EventStore:
-    """Store MQTT device events in MongoDB and provide query access."""
+    """按设备型号存储 MongoDB 事件与聊天记录。"""
 
-    COLLECTIONS: ClassVar[dict[str, str]] = {'js61': 'js61_events'}
+    COLLECTIONS: ClassVar[dict[str, dict[str, str]]] = {
+        'js61': {'event': 'js61_events', 'chat': 'js61_chats'},
+    }
     BABY_ID_CACHE: ClassVar[dict[str, int | None]] = {}
-    DID_LOCKS: ClassVar[dict[str, asyncio.Lock]] = {}
 
     MAX_PAYLOAD_CHARS = 4096
     MAX_QUERY_ROWS = 50000
@@ -38,12 +42,6 @@ class EventStore:
             return None
 
         return normalized.lower() if lowercase else normalized
-
-    @classmethod
-    async def create_indexes(cls) -> None:
-        if mongo.ready:
-            for name in cls.COLLECTIONS.values():
-                await mongo.collection(name).create_index([('baby_id', 1), ('ts', -1)])
 
     @classmethod
     def cache_key(cls, did: str) -> str:
@@ -67,11 +65,9 @@ class EventStore:
         if cache_key in cls.BABY_ID_CACHE:
             return cls.BABY_ID_CACHE[cache_key]
 
-        lock = cls.DID_LOCKS.setdefault(did, asyncio.Lock())
-        async with lock:
-            if cache_key not in cls.BABY_ID_CACHE:
-                cls.BABY_ID_CACHE[cache_key] = await cls._query_baby_id(did)
-            return cls.BABY_ID_CACHE[cache_key]
+        baby_id = await cls._query_baby_id(did)
+        cls.BABY_ID_CACHE[cache_key] = baby_id
+        return baby_id
 
     @classmethod
     def _serialize_message_payload(cls, topic: str, payload: object) -> str:
@@ -152,7 +148,6 @@ class EventStore:
             model: str,
     ) -> dict[str, Any]:
         return {
-            '_id': event_id,
             'model': model,
             'ts': datetime.fromtimestamp(message_ctx.timestamp, tz=timezone.tz_info),
             'event_id': event_id,
@@ -165,7 +160,7 @@ class EventStore:
         }
 
     @classmethod
-    async def insert(cls, message_ctx: MQTTMessageContext, *, payload: object) -> None:
+    async def insert_event(cls, message_ctx: MQTTMessageContext, *, payload: object) -> None:
         """Insert one MQTT event into the model-specific MongoDB collection."""
 
         if not mongo.ready:
@@ -176,8 +171,7 @@ class EventStore:
             log.debug('消息主题无效，跳过写入：topic={}', message_ctx.topic)
             return
 
-        collection_name = cls.COLLECTIONS.get(route.model)
-        if collection_name is None:
+        if route.model not in cls.COLLECTIONS:
             log.debug('未找到对应的数据模型，跳过写入：model={}', route.model)
             return
 
@@ -189,10 +183,10 @@ class EventStore:
         document = cls._build_event_document(
             message_ctx, route, payload, uuid.uuid4().hex, baby_id, route.model,
         )
-        await mongo.collection(collection_name).insert_one(document)
+        await cls._collection(route.model, 'event').insert_one(document)
 
     @classmethod
-    async def query(
+    async def query_events(
             cls,
             *,
             model: str,
@@ -205,8 +199,7 @@ class EventStore:
     ) -> list[dict[str, object]]:
         """Query MQTT events for a baby from MongoDB."""
 
-        collection_name = cls.COLLECTIONS.get(model.strip().lower())
-        if collection_name is None or not mongo.ready:
+        if model.strip().lower() not in cls.COLLECTIONS or not mongo.ready:
             return []
 
         range_start, range_end = cls._resolve_time_range(start_time=start_time, end_time=end_time)
@@ -218,6 +211,57 @@ class EventStore:
             service=service,
         )
         safe_limit = max(1, min(limit, cls.MAX_QUERY_ROWS))
-        collection = mongo.collection(collection_name)
+        collection = cls._collection(model, 'event')
         cursor = collection.find(filters, {'_id': 0, 'model': 0, 'baby_id': 0}).sort('ts', -1).limit(safe_limit)
         return await cursor.to_list()
+
+    @classmethod
+    async def save_chat(cls, model: str, document: dict[str, Any]) -> None:
+        collection = cls._collection(model, 'chat')
+        try:
+            await collection.update_one({'_id': document['_id']}, {'$setOnInsert': document}, upsert=True)
+        except DuplicateKeyError:
+            # 并发补写同一事件时，另一请求可能已经完成插入。
+            if await collection.find_one({'_id': document['_id']}) is None:
+                raise
+
+    @classmethod
+    async def get_chat_page(cls, *, model: str, did: str, baby_id: int | None = None) -> dict[str, Any]:
+        params = resolve_params()
+        raw = params.to_raw_params().as_limit_offset()
+        filters: dict[str, Any] = {'did': did}
+        if baby_id is not None:
+            filters['baby_id'] = baby_id
+        collection = cls._collection(model, 'chat')
+        total = await collection.count_documents(filters)
+        cursor = collection.find(filters).sort([('created_time', -1), ('_id', -1)])
+        if raw.offset:
+            cursor = cursor.skip(raw.offset)
+        if raw.limit is not None:
+            cursor = cursor.limit(raw.limit)
+        documents = await cursor.to_list()
+        items = []
+        for document in documents:
+            document['id'] = document.pop('_id')
+            items.append(document)
+        return create_page(items, total=total, params=params).model_dump()
+
+    @classmethod
+    async def query_chats(
+            cls, *, baby_id: int, start_time: datetime, end_time: datetime, model: str = 'js61',
+    ) -> list[tuple[datetime, dict[str, Any]]]:
+        cursor = cls._collection(model, 'chat').find(
+            {'baby_id': baby_id, 'created_time': {'$gte': start_time, '$lt': end_time}},
+            {'created_time': 1, 'content': 1},
+        ).sort([('created_time', -1), ('_id', -1)])
+        return [(document['created_time'], document['content']) async for document in cursor]
+
+    @classmethod
+    def _collection(cls, model: str, kind: Literal['event', 'chat']) -> AsyncCollection[dict[str, Any]]:
+        name = cls.COLLECTIONS.get(model.strip().lower(), {}).get(kind)
+        if name is None:
+            raise ValueError(f'未配置集合：model={model}, kind={kind}')
+        return mongo.collection(name)
+
+
+event_store = EventStore()

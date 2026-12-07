@@ -74,8 +74,8 @@ class GetDeviceChatDetail(SchemaBase):
 
     model_config = ConfigDict(from_attributes=True, frozen=True)
 
-    id: int = Field(description='设备聊天记录 ID')
-    device_id: int = Field(description='设备 ID')
+    id: str = Field(description='设备聊天记录 ID')
+    did: str = Field(description='设备 DID')
     content: DeviceChatContentDetail = Field(description='设备聊天轮次内容')
     user_id: int | None = Field(None, description='用户 ID')
     baby_id: int | None = Field(None, description='宝宝 ID')

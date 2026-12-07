@@ -24,7 +24,9 @@ class StateSnapshot:
     repeat_mode: int | None = None
 
 
-class ShadowStore:
+class SnapStore:
+    """设备当前状态的 Redis 快照存储。"""
+
     STATE_REDIS_PREFIX: ClassVar[str] = 'fba:device:state'
     STATE_TTL_SECONDS: ClassVar[int] = 60 * 60 * 24
     STATE_FIELDS: ClassVar[tuple[str, ...]] = (

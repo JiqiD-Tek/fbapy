@@ -9,7 +9,6 @@
 from backend.app.cloud.model.app import App as App
 from backend.app.cloud.model.baby import Baby as Baby
 from backend.app.cloud.model.device import Device as Device
-from backend.app.cloud.model.device import DeviceChat as DeviceChat
 from backend.app.cloud.model.m2m import device_toy as device_toy
 from backend.app.cloud.model.m2m import user_device as user_device
 

@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi_pagination.api import create_page, resolve_params
 
 from backend.app.cloud.crud.crud_device import device_dao
-from backend.app.cloud.crud.crud_device import device_chat_dao
+from backend.app.cloud.service.device.store.event_store import event_store
 from backend.app.cloud.crud.crud_user import user_dao
 from backend.app.cloud.model import Baby, Toy, Device, User
 from backend.app.cloud.model.m2m import device_toy, user_device
@@ -30,9 +30,8 @@ from backend.app.cloud.schema.device.device import (
     UpdateDeviceParam,
     UpdateFirmwareParam,
 )
-from backend.app.cloud.service.baby_service import baby_service
 from backend.app.cloud.schema.user import UserDeviceParam
-from backend.app.cloud.service.device.store import ShadowStore
+from backend.app.cloud.service.device.store.snap_store import SnapStore
 from backend.common.exception import errors
 from backend.common.pagination import paging_data
 from backend.database.redis import redis_client
@@ -152,12 +151,8 @@ class DeviceService:
             user_id: int,
             baby_id: int | None = None,
     ) -> dict[str, Any]:
-        await DeviceService._ensure_user_has_device(db=db, user_id=user_id, device_id=device_id)
-        chat_select = await device_chat_dao.get_select(
-            device_id=device_id,
-            baby_id=baby_id,
-        )
-        page_data = await paging_data(db, chat_select)
+        device = await DeviceService._ensure_user_has_device(db=db, user_id=user_id, device_id=device_id)
+        page_data = await event_store.get_chat_page(model=device.model, did=device.did, baby_id=baby_id)
         items = page_data.get('items') or []
         chat_items = [GetDeviceChatDetail.model_validate(item) for item in items]
 
@@ -251,7 +246,7 @@ class DeviceService:
     ) -> dict[str, Any]:
         await DeviceService._ensure_user_has_device(db=db, user_id=user_id, device_id=device_id)
         params = resolve_params()
-        raw_params = params.to_raw_params()
+        raw_params = params.to_raw_params().as_limit_offset()
 
         unlocked_toy_subquery = (
             select(
@@ -341,7 +336,7 @@ class DeviceService:
     @staticmethod
     async def get_state(*, db: AsyncSession, user_id: int, pk: int) -> dict[str, Any] | None:
         device = await DeviceService._ensure_user_has_device(db=db, user_id=user_id, device_id=pk)
-        return await ShadowStore.get(device.did)
+        return await SnapStore.get(device.did)
 
     @staticmethod
     async def update(*, db: AsyncSession, user_id: int, pk: int, obj: UpdateDeviceParam) -> int:

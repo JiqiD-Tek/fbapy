@@ -3,8 +3,9 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.cloud.model import Baby, Device, DeviceChat, User, UserQuota, UserQuotaChange
+from backend.app.cloud.model import Baby, Device, User, UserQuota, UserQuotaChange
 from backend.app.cloud.model.m2m import user_device
+from backend.app.cloud.service.device.store.event_store import event_store
 from backend.app.cloud.schema.quota import DeviceUsageQuotaResult, UpdateDeviceUsageParam, UserQuotaDetail
 from backend.common.exception import errors
 from backend.common.pagination import paging_data
@@ -35,7 +36,7 @@ class UsageCalculator:
 class QuotaService:
     @classmethod
     async def get_user_quota(cls, db: AsyncSession, user_id: int) -> UserQuotaDetail:
-        account = await cls.get_or_create_account(db, user_id)
+        account = await cls.get_or_create_user_quota(db, user_id)
         return UserQuotaDetail.model_validate(account)
 
     @classmethod
@@ -54,31 +55,40 @@ class QuotaService:
     @classmethod
     async def settle_device_usage(cls, db: AsyncSession, did: str,
                                   obj: UpdateDeviceUsageParam) -> DeviceUsageQuotaResult:
-        device_id = await db.scalar(
-            select(Device.id).where(Device.did == did, Device.deleted == 0).with_for_update()
-        )
-        if device_id is None:
-            raise errors.NotFoundError(msg='设备不存在')
+        document = None
+        async with db.begin():
+            device = await db.scalar(select(Device).where(Device.did == did, Device.deleted == 0))
+            if device is None:
+                raise errors.NotFoundError(msg='设备不存在')
 
-        # 设备回传使用开始时查询到的用户，换绑只影响下一次额度查询。
-        account = await cls.get_or_create_account(db, obj.quota_user_id)
-        user = await db.get(User, account.user_id)
-        metrics = obj.model_dump(include={'asr_seconds', 'asr_characters', 'tts_characters'})
-        charged = await cls._charge_usage(db, account, did, obj.event_type, obj.event_key, metrics)
-        if charged and obj.content is not None:
-            baby = await db.scalar(select(Baby).where(Baby.device_id == device_id, Baby.deleted == 0))
-            db.add(DeviceChat(
-                device_id=device_id,
-                user_id=baby.user_id if baby else user.id,
-                baby_id=baby.id if baby else None,
-                content=obj.content.model_dump(),
-            ))
-        return DeviceUsageQuotaResult(did=did, user=user, balance_quantity=account.balance_quantity)
+            account = await cls.get_or_create_user_quota(db, obj.quota_user_id)
+            user = await db.get(User, account.user_id)
+            metrics = obj.model_dump(include={'asr_seconds', 'asr_characters', 'tts_characters'})
+            change = await cls._charge_usage(db, account, did, obj.event_type, obj.event_key, metrics)
+            if obj.content is not None:
+                baby = await db.scalar(select(Baby).where(Baby.device_id == device.id, Baby.deleted == 0))
+                document = {
+                    '_id': f'chat:{obj.event_key}',
+                    'did': did,
+                    'user_id': baby.user_id if baby else user.id,
+                    'baby_id': baby.id if baby else None,
+                    'content': obj.content.model_dump(),
+                    'created_time': change.created_time,
+                }
+            result = DeviceUsageQuotaResult(did=did, user=user, balance_quantity=account.balance_quantity)
+
+        # 先提交扣费。重复上报也补写聊天，MongoDB 故障不会触发再次扣费。
+        if document is not None:
+            try:
+                await event_store.save_chat(device.model, document)
+            except Exception as exc:
+                raise errors.GatewayError(msg='额度已结算，聊天记录保存失败，请使用相同事件标识重试') from exc
+        return result
 
     @classmethod
     async def story_billing_user(cls, db: AsyncSession, did: str) -> int:
         _, user = await cls._device_owner(db, did)
-        account = await cls.get_or_create_account(db, user.id)
+        account = await cls.get_or_create_user_quota(db, user.id)
         if account.balance_quantity <= 0:
             raise errors.RequestError(msg='可用额度不足')
         return user.id
@@ -86,15 +96,15 @@ class QuotaService:
     @classmethod
     async def settle_story(cls, db: AsyncSession, user_id: int, did: str, task_id: str,
                            metrics: dict[str, int]) -> None:
-        account = await cls.get_or_create_account(db, user_id)
+        account = await cls.get_or_create_user_quota(db, user_id)
         await cls._charge_usage(db, account, did, 'STORY', task_id, metrics)
 
     @staticmethod
     async def _charge_usage(
             db: AsyncSession, account: UserQuota, did: str, event_type: str, event_key: str,
             metrics: dict[str, int],
-    ) -> bool:
-        """调用方已锁定账户；仅首次扣费返回 True，以便同时写入本轮聊天。"""
+    ) -> UserQuotaChange:
+        """调用方已锁定账户；重复事件返回原流水，保持首次结算时间。"""
         stmt = select(UserQuotaChange).where(
             UserQuotaChange.change_type == event_type, UserQuotaChange.business_key == event_key,
         ).with_for_update()
@@ -102,13 +112,13 @@ class QuotaService:
         if previous is not None:
             if previous.user_id != account.user_id or previous.did != did or previous.usage_metrics != metrics:
                 raise errors.ConflictError(msg='该用量标识已用于其他消费')
-            return False
+            return previous
         quantity = UsageCalculator.calculate_quantity(**metrics)
         if quantity <= 0:
             raise errors.RequestError(msg='结算用量必须大于零')
         charged_quantity = min(quantity, account.balance_quantity)
         account.balance_quantity -= charged_quantity
-        db.add(UserQuotaChange(
+        change = UserQuotaChange(
             user_id=account.user_id,
             change_type=event_type,
             business_key=event_key,
@@ -116,32 +126,33 @@ class QuotaService:
             quantity_delta=-charged_quantity,
             balance_after=account.balance_quantity,
             usage_metrics=metrics,
-        ))
+        )
+        db.add(change)
         await db.flush()
-        return True
+        return change
 
     @staticmethod
-    async def get_or_create_account(db: AsyncSession, user_id: int) -> UserQuota:
+    async def get_or_create_user_quota(db: AsyncSession, user_id: int) -> UserQuota:
         """锁定账户；首次开户时，将初始余额与赠送流水写入同一事务。"""
         # 新账户还没有可锁的行，先锁用户以串行处理并发开户。
         user = await db.scalar(select(User.id).where(User.id == user_id, User.deleted == 0).with_for_update())
         if user is None:
             raise errors.NotFoundError(msg='用户不存在')
         stmt = select(UserQuota).where(UserQuota.user_id == user_id).with_for_update()
-        account = await db.scalar(stmt.execution_options(populate_existing=True))
-        if account is not None:
-            return account
+        user_quota = await db.scalar(stmt.execution_options(populate_existing=True))
+        if user_quota is not None:
+            return user_quota
 
         initial = settings.QUOTA_INITIAL_QUANTITY
-        account = UserQuota(user_id=user_id, balance_quantity=initial)
-        db.add(account)
+        user_quota = UserQuota(user_id=user_id, balance_quantity=initial)
+        db.add(user_quota)
         if initial:
             db.add(UserQuotaChange(
                 user_id=user_id, change_type='GRANT', business_key=f'welcome:{user_id}',
                 quantity_delta=initial, balance_after=initial, remark='首次开户赠送额度',
             ))
         await db.flush()
-        return account
+        return user_quota
 
     @staticmethod
     async def _device_owner(db: AsyncSession, did: str) -> tuple[int, User]:

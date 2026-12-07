@@ -16,7 +16,7 @@ from typing import Any, ClassVar, TypeVar
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.cloud.crud.crud_device import device_chat_dao
+from backend.app.cloud.service.device.store.event_store import event_store
 from backend.app.cloud.crud.crud_toy import toy_dao
 from backend.app.cloud.crud.resource.crud_script import script_dao
 from backend.app.cloud.model import Baby
@@ -31,7 +31,6 @@ from backend.app.cloud.schema.resource.report import (
     UsageReport,
 )
 from backend.app.cloud.service.baby_service import baby_service
-from backend.app.cloud.telemetry.event_store import EventStore
 from backend.common.exception import errors
 from backend.common.log import log
 from backend.common.providers.doubao import DEFAULT_DOUBAO_MINI_MODEL, doubao_provider
@@ -476,7 +475,7 @@ AI 故事创作主题：{encode(previous_week_story_topics)}
             model: str = 'js61',
     ) -> list[dict[str, Any]]:
         try:
-            return await EventStore.query(
+            return await event_store.query_events(
                 model=model,
                 baby_id=baby_id,
                 start_time=start_time,
@@ -561,8 +560,8 @@ AI 故事创作主题：{encode(previous_week_story_topics)}
             end_time: datetime,
     ) -> list[tuple[datetime, str | None, list[int]]]:
         try:
-            records = await device_chat_dao.get_contents_by_time_range(
-                db, baby_id=baby_id, start_time=start_time, end_time=end_time, limit=None,
+            records = await event_store.query_chats(
+                baby_id=baby_id, start_time=start_time, end_time=end_time,
             )
             chat_records: list[tuple[datetime, str | None, list[int]]] = []
             for created_time, raw_content in records:

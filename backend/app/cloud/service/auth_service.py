@@ -291,7 +291,7 @@ class AuthService:
             username='',
         )
         user = await user_dao.create(db, user_param)
-        await quota_service.get_or_create_account(db, user.id)
+        await quota_service.get_or_create_user_quota(db, user.id)
         return user
 
     @classmethod
@@ -370,7 +370,7 @@ class AuthService:
         if user is None:
             user_param = CreateUserParam.model_construct(phone=phone, email=email, username='')
             user = await user_dao.create(db, user_param)
-            await quota_service.get_or_create_account(db, user.id)
+            await quota_service.get_or_create_user_quota(db, user.id)
 
         return user
 

@@ -1,14 +1,10 @@
-from datetime import datetime
-from typing import Any
 from collections.abc import Sequence
 
-import sqlalchemy as sa
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
 from backend.app.cloud.model import Device
-from backend.app.cloud.model import DeviceChat
 from backend.app.cloud.model.m2m import user_device
 from backend.app.cloud.schema.device.device import CreateDeviceParam, UpdateDeviceParam
 
@@ -57,58 +53,4 @@ class CRUDDevice(CRUDPlus[Device]):
         return await self.delete_model_by_column(db, allow_multiple=True, id=pk)
 
 
-class CRUDDeviceChat(CRUDPlus[DeviceChat]):
-    async def get(self, db: AsyncSession, pk: int) -> DeviceChat | None:
-        return await self.select_model(db, pk)
-
-    async def get_select(
-            self,
-            *,
-            device_id: int | None = None,
-            user_id: int | None = None,
-            baby_id: int | None = None,
-    ) -> Select:
-        stmt = sa.select(self.model).where(self.model.deleted == 0)
-
-        if device_id is not None:
-            stmt = stmt.where(self.model.device_id == device_id)
-        if user_id is not None:
-            stmt = stmt.where(self.model.user_id == user_id)
-        if baby_id is not None:
-            stmt = stmt.where(self.model.baby_id == baby_id)
-
-        return stmt.order_by(self.model.created_time.desc(), self.model.id.desc())
-
-    async def create(self, db: AsyncSession, obj: dict[str, Any] | DeviceChat) -> DeviceChat:
-        record = self.model(**obj) if isinstance(obj, dict) else obj
-        db.add(record)
-        await db.flush()
-        return record
-
-    async def get_contents_by_time_range(
-            self,
-            db: AsyncSession,
-            *,
-            baby_id: int,
-            start_time: datetime,
-            end_time: datetime,
-            limit: int | None = None,
-    ) -> Sequence[tuple[datetime, dict[str, Any]]]:
-        stmt = (
-            select(self.model.created_time, self.model.content)
-            .where(
-                self.model.deleted == 0,
-                self.model.baby_id == baby_id,
-                self.model.created_time >= start_time,
-                self.model.created_time < end_time,
-            )
-            .order_by(self.model.created_time.desc(), self.model.id.desc())
-        )
-        if limit is not None:
-            stmt = stmt.limit(limit)
-        result = await db.execute(stmt)
-        return result.tuples().all()
-
-
 device_dao: CRUDDevice = CRUDDevice(Device)
-device_chat_dao: CRUDDeviceChat = CRUDDeviceChat(DeviceChat)

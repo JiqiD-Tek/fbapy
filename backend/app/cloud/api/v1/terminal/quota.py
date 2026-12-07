@@ -19,7 +19,6 @@ from backend.database.db import CurrentSession, CurrentSessionTransaction
 router = APIRouter()
 
 
-# 设备端
 @router.get('/device', summary='申请设备使用额度')
 async def get_device_quota(
         db: CurrentSessionTransaction,
@@ -33,7 +32,7 @@ async def get_device_quota(
 
 @router.post('/device/usage', summary='结算设备用量并保存本轮聊天记录')
 async def update_device_quota(
-        db: CurrentSessionTransaction,
+        db: CurrentSession,
         obj: UpdateDeviceUsageParam,
         auth_ctx: DeviceAuthParam = DependsDeviceAuth,
 ) -> ResponseSchemaModel[DeviceUsageQuotaResult]:

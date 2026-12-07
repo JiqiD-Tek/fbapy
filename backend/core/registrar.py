@@ -18,7 +18,6 @@ from starlette_context.plugins import RequestIdPlugin
 
 from backend import __version__
 from backend.app.cloud.service.device.consumer import mqtt_consumer
-from backend.app.cloud.telemetry.event_store import EventStore
 from backend.common.exception.exception_handler import register_exception
 from backend.common.lifespan import lifespan_manager
 from backend.common.limiter import get_fba_rate_limit_backend
@@ -70,7 +69,6 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None, None]:
 
         await mongo.init()
         resources.push_async_callback(mongo.aclose)
-        await EventStore.create_indexes()
 
         if settings.SNOWFLAKE_ENABLED or settings.DATABASE_PK_MODE == 'snowflake':
             await snowflake.init()
