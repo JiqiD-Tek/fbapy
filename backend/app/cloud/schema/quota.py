@@ -13,7 +13,7 @@ EventKey = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
 class UpdateDeviceUsageParam(SchemaBase):
     model_config = ConfigDict(extra='forbid')
     event_type: DeviceUsageEventType
-    event_key: EventKey
+    event_key: EventKey = Field(description='本轮对话或故事的唯一标识，同一轮重试沿用原值')
     quota_user_id: int = Field(gt=0, description='本次使用开始时查询到的用户 ID，结算时按该用户扣费')
     asr_seconds: int = Field(ge=0)
     asr_characters: int = Field(ge=0)

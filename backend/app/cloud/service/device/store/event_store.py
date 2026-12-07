@@ -216,6 +216,7 @@ class EventStore:
     async def save_chat(cls, model: str, document: dict[str, Any]) -> None:
         """以固定文档 ID 幂等写入一轮聊天，重试保留首次成功写入的内容。"""
         collection = cls._collection(model, 'chat')
+        document = {**document, 'created_time': document['created_time'].replace(microsecond=0)}
         try:
             await collection.update_one({'_id': document['_id']}, {'$setOnInsert': document}, upsert=True)
         except DuplicateKeyError:

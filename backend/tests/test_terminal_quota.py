@@ -167,7 +167,13 @@ async def exercise_quota(monkeypatch):
         assert set(data) == {'did', 'user', 'balance_quantity'}
         assert data['balance_quantity'] == 1000
         assert str(data['user']['id']) == str(owner.id)
-        content = {'user_message': '你好', 'replies': [{'toy_id': 1, 'reply_message': '嗨'}]}
+        content = {
+            'user_message': '你好',
+            'replies': [
+                {'toy_id': 1, 'reply_message': '嗨'},
+                {'toy_id': 2, 'reply_message': '你好呀'},
+            ],
+        }
         body = dict(quota_user_id=owner.id, event_type='CHAT', event_key='chat-1', asr_seconds=0, asr_characters=1, tts_characters=1)
         assert (await client.post('/quota/device/usage', json=body)).status_code == 422
         assert (await client.post('/quota/device/usage', json={
@@ -189,7 +195,7 @@ async def exercise_quota(monkeypatch):
         async with sessions() as db:
             assert (await db.scalar(select(UserQuota).where(UserQuota.user_id == owner.id))).balance_quantity == 692
             first_change = await db.scalar(select(UserQuotaChange).where(UserQuotaChange.business_key == 'chat-1'))
-            settled_at = first_change.created_time
+            settled_at = first_change.created_time.replace(microsecond=0)
         assert collection.documents == {}
         for _ in range(2):
             response = await client.post('/quota/device/usage', json={**body, 'content': content})
@@ -209,6 +215,8 @@ async def exercise_quota(monkeypatch):
         chat_page = (await client.get(f'/device/{device.id}/chat')).raise_for_status().json()['data']
         assert chat_page['total'] == 1 and chat_page['items'][0]['did'] == 'D'
         assert chat_page['items'][0]['id'] == 'chat:chat-1'
+        assert chat_page['items'][0]['created_time'] == settled_at.strftime('%Y-%m-%d %H:%M:%S')
+        assert len(chat_page['items'][0]['content']['replies']) == 2
         report_rows = await event_store.query_chats(
             baby_id=chat['baby_id'], start_time=settled_at - timedelta(seconds=1),
             end_time=settled_at + timedelta(seconds=1),
@@ -401,7 +409,8 @@ async def exercise_quota(monkeypatch):
             VALUES (:id, :device_id, :user_id, :baby_id, :content, :created_time, :deleted)
         """), [
             {'id': record_id, 'device_id': device.id, 'user_id': other.id, 'baby_id': chat['baby_id'],
-             'content': json.dumps(content), 'created_time': settled_at.replace(tzinfo=None), 'deleted': deleted}
+             'content': json.dumps(content),
+             'created_time': settled_at.replace(tzinfo=None, microsecond=371000), 'deleted': deleted}
             for record_id, deleted in [(1, 0), (2, 2)]
         ])
     monkeypatch.setattr(migrate_device_chats, 'async_db_session', sessions)

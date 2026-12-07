@@ -4,9 +4,10 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import ConfigDict, Field, field_validator
+from pydantic import ConfigDict, Field, field_serializer, field_validator
 
 from backend.common.schema import SchemaBase
+from backend.utils.timezone import timezone
 
 
 def _strip_required_text(value: Any) -> Any:
@@ -80,3 +81,10 @@ class GetDeviceChatDetail(SchemaBase):
     user_id: int | None = Field(None, description='用户 ID')
     baby_id: int | None = Field(None, description='宝宝 ID')
     created_time: datetime = Field(description='创建时间')
+
+    @field_serializer('created_time')
+    def serialize_created_time(self, value: datetime) -> str:
+        """按项目时区返回到秒的聊天时间，兼容旧记录中的毫秒值。"""
+        if value.tzinfo is not None:
+            value = timezone.from_datetime(value)
+        return value.strftime('%Y-%m-%d %H:%M:%S')
