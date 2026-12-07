@@ -72,8 +72,8 @@ class MQTTConsumer:
                 payload=normalized_payload,
                 timestamp=message_ctx.timestamp,
             )
-        except Exception as exc:
-            log.debug(f'更新设备状态失败: {exc}', exc_info=True)
+        except Exception:
+            log.opt(exception=True).warning('更新设备状态失败，did={}，model={}', route.did, route.model)
 
     @staticmethod
     async def _handle_event(
@@ -87,13 +87,15 @@ class MQTTConsumer:
                 route=route,
                 timestamp=message_ctx.timestamp,
             )
-        except Exception as exc:
-            log.debug(f'更新设备状态时间戳失败: {exc}', exc_info=True)
+        except Exception:
+            log.opt(exception=True).warning('刷新设备状态时间失败，did={}，model={}', route.did, route.model)
 
         try:
             await event_store.insert_event(message_ctx, payload=payload)
-        except Exception as exc:
-            log.debug(f'保存历史消息失败: {exc}', exc_info=True)
+        except Exception:
+            log.opt(exception=True).error(
+                '保存设备事件失败，did={}，model={}，topic={}', route.did, route.model, message_ctx.topic,
+            )
 
 
 mqtt_consumer = MQTTConsumer()

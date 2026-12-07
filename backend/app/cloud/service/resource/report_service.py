@@ -49,7 +49,7 @@ class ReportService:
     # 统计窗口与输入上限
     REPORT_DAYS: ClassVar[int] = 14
     REPORT_COMPARE_DAYS: ClassVar[int] = 7
-    REPORT_QUERY_LIMIT: ClassVar[int] = 20000
+    REPORT_QUERY_LIMIT: ClassVar[int] = 2000
     REPORT_PROFILE_LIMIT: ClassVar[int] = 20
     # 以下限制仅控制大模型输入，不影响业务统计。
     REPORT_INPUT_LIMIT: ClassVar[int] = 100
@@ -482,8 +482,11 @@ AI 故事创作主题：{encode(previous_week_story_topics)}
                 end_time=end_time,
                 limit=cls.REPORT_QUERY_LIMIT,
             )
-        except Exception as exc:
-            log.warning('查询设备事件记录失败，宝宝 ID={}，错误={}', baby_id, exc)
+        except Exception:
+            log.opt(exception=True).warning(
+                '查询报告事件记录失败，baby_id={}，model={}，start_time={}，end_time={}',
+                baby_id, model, start_time, end_time,
+            )
             return []
 
     @classmethod
@@ -581,8 +584,10 @@ AI 故事创作主题：{encode(previous_week_story_topics)}
                             toy_ids.append(toy_id)
                 chat_records.append((created_time, user_message or None, toy_ids))
             return sorted(chat_records, key=lambda item: item[0])
-        except Exception as exc:
-            log.warning('查询设备聊天数据失败，宝宝 ID={}，错误={}', baby_id, exc)
+        except Exception:
+            log.opt(exception=True).warning(
+                '查询报告聊天记录失败，baby_id={}，start_time={}，end_time={}', baby_id, start_time, end_time,
+            )
             return []
 
     @classmethod

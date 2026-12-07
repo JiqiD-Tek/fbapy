@@ -9,7 +9,9 @@ import pytest
 from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import Text, delete, func, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.schema import CreateTable
 
 from backend.app.cloud.api.v1.terminal import router
@@ -20,6 +22,7 @@ from backend.app.cloud.service.auth_service import auth_service
 from backend.app.cloud.service.device_service import device_service
 from backend.app.cloud.service.device.store.event_store import event_store
 from backend.app.cloud.service.quota_service import UsageCalculator, quota_service
+from backend.app.cloud.service import recharge_service as recharge_module
 from backend.common.exception import errors
 from backend.common.providers.wechat_pay import wechat_pay_service_v3 as pay
 from backend.common.security.auth import DependsDeviceAuth
@@ -110,7 +113,7 @@ async def exercise_quota(monkeypatch):
     monkeypatch.setattr(mongo, 'collection', chat_collection)
     monkeypatch.setattr(Toy.__table__.c.system_prompt, 'type', Text())
     engine = create_async_engine('sqlite+aiosqlite://')
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
     tables = [User, Device, Baby, Toy, UserQuota, UserQuotaChange, UserQuotaRecharge]
     async with engine.begin() as conn:
         for table in [*(model.__table__ for model in tables), user_device]:
@@ -220,13 +223,27 @@ async def exercise_quota(monkeypatch):
         monkeypatch.setattr(settings, 'QUOTA_UNITS_PER_FEN', 5)
         monkeypatch.setattr(pay, 'pay', AsyncMock(return_value={'prepay_id': 'test-prepay'}))
         monkeypatch.setattr(pay, 'sign_prepay_id', lambda _: {'paySign': 'mock'})
+        monkeypatch.setattr(recharge_module, 'async_db_session', sessions)
+
+        async def start_after_commit(recharge_no):
+            async with sessions() as db:
+                assert await db.scalar(select(UserQuotaRecharge.id).where(
+                    UserQuotaRecharge.recharge_no == recharge_no,
+                )) is not None
+
+        poll_recharge = AsyncMock(side_effect=start_after_commit)
+        monkeypatch.setattr(recharge_module.recharge_service, 'poll_recharge', poll_recharge)
         recharge = (await client.post('/recharge', json={'amount_fen': 20})).raise_for_status().json()['data']
+        poll_recharge.assert_awaited_once_with(recharge['recharge_no'])
         assert pay.pay.await_args.kwargs['total_amount'] == Decimal('0.20')
         assert recharge['credit_quantity'] == 100
         receipt = dict(out_trade_no=recharge['recharge_no'], trade_state='SUCCESS', transaction_id='wx-123',
                        appid=pay.appid, mchid=pay.mch_id, amount={'total': 21, 'currency': 'CNY'})
         monkeypatch.setattr(pay, 'callback', lambda *args: {'event_type': 'TRANSACTION.SUCCESS', 'resource': receipt})
         assert (await client.post('/recharge/notify')).status_code == 400
+        receipt['amount'] = []
+        assert (await client.post('/recharge/notify')).status_code == 400
+        receipt['amount'] = {'total': 20, 'currency': 'CNY'}
         receipt['amount']['total'] = 20
         for _ in range(2):
             assert (await client.post('/recharge/notify')).status_code == 200
@@ -253,6 +270,84 @@ async def exercise_quota(monkeypatch):
         assert (await client.get('/quota/me')).json()['data']['balance_quantity'] == 350
         changes = (await client.get('/quota/changes')).json()['data']['items']
         assert [(change['change_type'], change['quantity_delta']) for change in changes] == [('RECHARGE', 100), ('GRANT', 250)]
+
+        # 回调缺失时由主动查单补入账，后续重复回调仍只计一次。
+        missed = (await client.post('/recharge', json={'amount_fen': 20})).raise_for_status().json()['data']
+        receipt.update(out_trade_no=missed['recharge_no'], transaction_id='wx-missed', amount={'total': 21, 'currency': 'CNY'})
+        query = AsyncMock(side_effect=lambda _: dict(receipt))
+        monkeypatch.setattr(pay, 'query', query)
+        current_user = owner
+        with pytest.raises(errors.NotFoundError):
+            await client.get(f"/recharge/{missed['recharge_no']}")
+        query.assert_not_awaited()
+        current_user = other
+        assert (await client.get(f"/recharge/{missed['recharge_no']}")).status_code == 400
+        receipt['amount']['total'] = 20
+        checked = (await client.get(f"/recharge/{missed['recharge_no']}")).raise_for_status().json()['data']
+        assert checked['status'] == UserQuotaRecharge.STATUS_PAID
+        for _ in range(2):
+            (await client.post('/recharge/notify')).raise_for_status()
+        assert (await client.get('/quota/me')).json()['data']['balance_quantity'] == 450
+
+        # 查询期间回调已入账，较旧的 NOTPAY 查询结果不能覆盖已支付状态。
+        racing = (await client.post('/recharge', json={'amount_fen': 20})).raise_for_status().json()['data']
+        receipt.update(out_trade_no=racing['recharge_no'], transaction_id='wx-racing')
+
+        async def callback_during_query(recharge_no):
+            async with sessions.begin() as db:
+                await recharge_module.recharge_service.confirm_recharge(db, {}, b'')
+            return {
+                'out_trade_no': recharge_no, 'trade_state': 'NOTPAY',
+                'appid': pay.appid, 'mchid': pay.mch_id,
+            }
+
+        monkeypatch.setattr(pay, 'query', AsyncMock(side_effect=callback_during_query))
+        checked = await recharge_module.recharge_service.sync_recharge(racing['recharge_no'])
+        assert checked.status == UserQuotaRecharge.STATUS_PAID
+        assert (await client.get('/quota/me')).json()['data']['balance_quantity'] == 550
+
+        closed = (await client.post('/recharge', json={'amount_fen': 20})).raise_for_status().json()['data']
+        monkeypatch.setattr(pay, 'query', AsyncMock(return_value={
+            'out_trade_no': closed['recharge_no'], 'trade_state': 'CLOSED',
+            'appid': 'other-app', 'mchid': pay.mch_id,
+        }))
+        with pytest.raises(errors.GatewayError):
+            await recharge_module.recharge_service.sync_recharge(closed['recharge_no'])
+        async with sessions() as db:
+            assert await db.scalar(select(UserQuotaRecharge.status).where(
+                UserQuotaRecharge.recharge_no == closed['recharge_no'],
+            )) == UserQuotaRecharge.STATUS_PENDING
+
+        monkeypatch.setattr(pay, 'query', AsyncMock(return_value={
+            'out_trade_no': closed['recharge_no'], 'trade_state': 'CLOSED',
+            'appid': pay.appid, 'mchid': pay.mch_id,
+        }))
+        checked = await recharge_module.recharge_service.sync_recharge(closed['recharge_no'])
+        assert checked.status == UserQuotaRecharge.STATUS_CLOSED
+        assert (await client.get('/quota/me')).json()['data']['balance_quantity'] == 550
+
+        # 会话可能在另一事务入账前就加载了 PENDING，锁定时必须刷新旧对象。
+        receipt.update(out_trade_no=racing['recharge_no'], transaction_id='wx-racing')
+        async with sessions.begin() as db:
+            stale_order = await db.scalar(select(UserQuotaRecharge).where(
+                UserQuotaRecharge.recharge_no == racing['recharge_no'],
+            ))
+            set_committed_value(stale_order, 'status', UserQuotaRecharge.STATUS_PENDING)
+            set_committed_value(stale_order, 'transaction_id', None)
+            await recharge_module.recharge_service.confirm_recharge(db, {}, b'')
+            assert stale_order.status == UserQuotaRecharge.STATUS_PAID
+        assert (await client.get('/quota/me')).json()['data']['balance_quantity'] == 550
+
+        # 入账写入失败要保留原数据库异常，并回滚余额、流水和订单状态。
+        invalid = (await client.post('/recharge', json={'amount_fen': 20})).raise_for_status().json()['data']
+        receipt.update(out_trade_no=invalid['recharge_no'], transaction_id='wx-racing')
+        with pytest.raises(IntegrityError):
+            await client.post('/recharge/notify')
+        async with sessions() as db:
+            assert await db.scalar(select(UserQuotaRecharge.status).where(
+                UserQuotaRecharge.recharge_no == invalid['recharge_no'],
+            )) == UserQuotaRecharge.STATUS_PENDING
+        assert (await client.get('/quota/me')).json()['data']['balance_quantity'] == 550
 
         # 实际用量超出余额时扣至零，仍保存完整用量和聊天内容。
         async with sessions.begin() as db:

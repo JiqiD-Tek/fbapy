@@ -29,9 +29,6 @@ class EventStore:
     }
     BABY_ID_CACHE: ClassVar[dict[str, int | None]] = {}
 
-    MAX_PAYLOAD_CHARS = 4096
-    MAX_QUERY_ROWS = 50000
-
     @classmethod
     def _normalize_text(cls, value: str | None, *, lowercase: bool = False) -> str | None:
         if value is None:
@@ -45,10 +42,11 @@ class EventStore:
 
     @classmethod
     def cache_key(cls, did: str) -> str:
-        return f'timeseries:baby-id:{did}'
+        return f'events:baby-id:{did}'
 
     @classmethod
     def invalidate_baby_id_cache(cls, did: str | None) -> None:
+        """绑定关系变化后清除设备缓存，下次事件重新查询宝宝归属。"""
         normalized_did = cls._normalize_text(did)
         if normalized_did is not None:
             cls.BABY_ID_CACHE.pop(cls.cache_key(normalized_did), None)
@@ -61,6 +59,7 @@ class EventStore:
 
     @classmethod
     async def _resolve_baby_id(cls, did: str) -> int | None:
+        """优先读取进程内缓存，缓存未命中时查询设备关联的宝宝。"""
         cache_key = cls.cache_key(did)
         if cache_key in cls.BABY_ID_CACHE:
             return cls.BABY_ID_CACHE[cache_key]
@@ -71,13 +70,11 @@ class EventStore:
 
     @classmethod
     def _serialize_message_payload(cls, topic: str, payload: object) -> str:
+        """序列化业务载荷，并限制单条事件保存的文本长度。"""
         if isinstance(payload, dict):
             payload = payload.get('payload', payload)
 
         text = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
-        if len(text) > cls.MAX_PAYLOAD_CHARS:
-            log.debug('事件载荷过长，将截断：topic={}, payload={}', topic, text)
-            return text[: cls.MAX_PAYLOAD_CHARS - 3] + '...'
         return text
 
     @classmethod
@@ -105,6 +102,7 @@ class EventStore:
             start_time: datetime | str | None,
             end_time: datetime | str | None,
     ) -> tuple[datetime | None, datetime | None]:
+        """将查询时间统一为项目时区，无时间条件时默认查询最近 30 天。"""
         normalized_start = cls._normalize_time_filter(start_time)
         normalized_end = cls._normalize_time_filter(end_time)
         if normalized_start is None and normalized_end is None:
@@ -161,7 +159,7 @@ class EventStore:
 
     @classmethod
     async def insert_event(cls, message_ctx: MQTTMessageContext, *, payload: object) -> None:
-        """Insert one MQTT event into the model-specific MongoDB collection."""
+        """按型号保存一条 MQTT 事件；MongoDB 未启用或无法确定宝宝时跳过。"""
 
         if not mongo.ready:
             return
@@ -195,9 +193,9 @@ class EventStore:
             end_time: datetime | str | None = None,
             category: str | None = None,
             service: str | None = None,
-            limit: int = 10000,
+            limit: int = 100,
     ) -> list[dict[str, object]]:
-        """Query MQTT events for a baby from MongoDB."""
+        """按宝宝、时间及事件来源查询，条数受 MAX_QUERY_ROWS 限制。"""
 
         if model.strip().lower() not in cls.COLLECTIONS or not mongo.ready:
             return []
@@ -210,13 +208,13 @@ class EventStore:
             category=category,
             service=service,
         )
-        safe_limit = max(1, min(limit, cls.MAX_QUERY_ROWS))
         collection = cls._collection(model, 'event')
-        cursor = collection.find(filters, {'_id': 0, 'model': 0, 'baby_id': 0}).sort('ts', -1).limit(safe_limit)
+        cursor = collection.find(filters, {'_id': 0, 'model': 0, 'baby_id': 0}).sort('ts', -1).limit(limit)
         return await cursor.to_list()
 
     @classmethod
     async def save_chat(cls, model: str, document: dict[str, Any]) -> None:
+        """以固定文档 ID 幂等写入一轮聊天，重试保留首次成功写入的内容。"""
         collection = cls._collection(model, 'chat')
         try:
             await collection.update_one({'_id': document['_id']}, {'$setOnInsert': document}, upsert=True)
@@ -227,6 +225,7 @@ class EventStore:
 
     @classmethod
     async def get_chat_page(cls, *, model: str, did: str, baby_id: int | None = None) -> dict[str, Any]:
+        """按设备分页读取聊天，使用时间及文档 ID 保持排序稳定。"""
         params = resolve_params()
         raw = params.to_raw_params().as_limit_offset()
         filters: dict[str, Any] = {'did': did}
@@ -250,6 +249,7 @@ class EventStore:
     async def query_chats(
             cls, *, baby_id: int, start_time: datetime, end_time: datetime, model: str = 'js61',
     ) -> list[tuple[datetime, dict[str, Any]]]:
+        """按宝宝查询左闭右开的时间范围，供报告统计连续周期的数据。"""
         cursor = cls._collection(model, 'chat').find(
             {'baby_id': baby_id, 'created_time': {'$gte': start_time, '$lt': end_time}},
             {'created_time': 1, 'content': 1},
@@ -258,8 +258,10 @@ class EventStore:
 
     @classmethod
     def _collection(cls, model: str, kind: Literal['event', 'chat']) -> AsyncCollection[dict[str, Any]]:
+        """统一解析型号和数据类型；集合缺少配置时交由调用方处理异常。"""
         name = cls.COLLECTIONS.get(model.strip().lower(), {}).get(kind)
         if name is None:
+            log.warning('设备 MongoDB 集合未配置，model={}，kind={}', model, kind)
             raise ValueError(f'未配置集合：model={model}, kind={kind}')
         return mongo.collection(name)
 

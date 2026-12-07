@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -13,6 +14,8 @@ from backend.app.cloud.service.device.topic import parse_mqtt_topic
 from backend.app.cloud.service.device.store.event_store import event_store
 from backend.common.mqtt import MQTTMessageContext
 from backend.database.mongo import mongo
+from backend.database.redis import redis_client
+from backend.common.log import log
 
 
 def _message(topic: str, payload: bytes) -> MQTTMessageContext:
@@ -34,6 +37,44 @@ def test_parse_device_mqtt_topic() -> None:
     assert route.direction == 'up'
     assert route.category == 'property'
     assert parse_mqtt_topic('JS61/DEVICE_001/up/unknown') is None
+
+
+@pytest.mark.parametrize('payload', [
+    {'battery': 0, 'volume': 15},
+    {'payload': {'battery': 0, 'volume': 15}},
+    '{"payload":{"battery":0,"volume":15}}',
+])
+def test_snapshot_accepts_flat_and_wrapped_properties(monkeypatch: Any, payload: Any) -> None:
+    async def run() -> None:
+        monkeypatch.setattr(redis_client, 'get', AsyncMock(return_value=None))
+        save = AsyncMock()
+        monkeypatch.setattr(redis_client, 'set', save)
+        route = parse_mqtt_topic('js61/DEVICE_001/up/property')
+        await SnapStore.update(route=route, payload=payload, timestamp=123)
+        snapshot = json.loads(save.await_args.args[1])
+        assert snapshot['battery'] == 0 and snapshot['volume'] == 15
+        assert snapshot['timestamp'] == 123
+
+    asyncio.run(run())
+
+
+def test_snapshot_failure_logs_warning_and_keeps_consumer_running(monkeypatch: Any) -> None:
+    async def run() -> None:
+        monkeypatch.setattr(redis_client, 'get', AsyncMock(return_value=None))
+        monkeypatch.setattr(redis_client, 'set', AsyncMock(side_effect=ConnectionError('Redis unavailable')))
+        records = []
+        handler = log.add(lambda message: records.append(message.record), level='WARNING')
+        try:
+            route = parse_mqtt_topic('js61/DEVICE_001/up/property')
+            await SnapStore.update(route=route, payload={'battery': 0}, timestamp=123)
+        finally:
+            log.remove(handler)
+        assert len(records) == 1
+        assert records[0]['level'].name == 'WARNING'
+        assert 'DEVICE_001' in records[0]['message']
+        assert records[0]['exception'].type is ConnectionError
+
+    asyncio.run(run())
 
 
 def test_event_store_collections_and_generated_mongo_id(monkeypatch: Any) -> None:

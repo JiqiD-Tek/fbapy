@@ -12,6 +12,8 @@ from backend.database.redis import redis_client
 
 @dataclass(frozen=True, slots=True)
 class StateSnapshot:
+    """设备最新属性与最近消息时间，未上报的属性保留为空。"""
+
     did: str
     model: str
     timestamp: int
@@ -71,6 +73,7 @@ class SnapStore:
 
     @classmethod
     def _extract_state_patch(cls, payload: Any) -> dict[str, Any]:
+        """只提取允许更新的状态字段，保留零值并忽略缺失字段。"""
         if not isinstance(payload, dict):
             return {}
 
@@ -133,6 +136,7 @@ class SnapStore:
             patch: dict[str, Any],
             timestamp: float | None,
     ) -> StateSnapshot:
+        """将本次上报合并进已有快照，未上报的属性沿用已有值。"""
         resolved_timestamp = int(float(timestamp)) if timestamp is not None else (current.timestamp if current else 0)
         base = current or StateSnapshot(
             did=did,
@@ -149,17 +153,19 @@ class SnapStore:
 
     @classmethod
     async def _load_snapshot(cls, did: str) -> StateSnapshot | None:
+        """读取缓存快照，损坏的 JSON 或字段值按缓存未命中处理。"""
         raw = await redis_client.get(cls._cache_key(did))
         if not raw:
             return None
         try:
             return cls._deserialize_snapshot(json.loads(raw))
-        except Exception as exc:
-            log.debug(f'get device state failed, did={did}, error={exc}', exc_info=True)
+        except Exception:
+            log.opt(exception=True).warning('解析设备快照失败，did={}', did)
             return None
 
     @classmethod
     async def _save_snapshot(cls, snapshot: StateSnapshot) -> None:
+        """刷新 Redis 快照及其有效期。"""
         await redis_client.set(
             cls._cache_key(snapshot.did),
             json.dumps(asdict(snapshot), ensure_ascii=False, default=str),
@@ -168,11 +174,15 @@ class SnapStore:
 
     @classmethod
     async def update(cls, *, route: MQTTEventRoute, payload: Any, timestamp: float | None = None) -> None:
+        """更新属性和最近消息时间，同时支持直接属性与 payload 包装的上报。"""
         if not route.did:
             return
 
         current = await cls._load_snapshot(route.did)
-        patch = cls._extract_state_patch(cls._prepare_payload(payload).get('payload', {}))
+        prepared_payload = cls._prepare_payload(payload)
+        if isinstance(prepared_payload, dict):
+            prepared_payload = cls._prepare_payload(prepared_payload.get('payload', prepared_payload))
+        patch = cls._extract_state_patch(prepared_payload)
         snapshot = cls._merge_snapshot(
             did=route.did,
             model=route.model,
@@ -183,11 +193,12 @@ class SnapStore:
 
         try:
             await cls._save_snapshot(snapshot)
-        except Exception as exc:
-            log.debug(f'update device state failed, did={route.did}, error={exc}', exc_info=True)
+        except Exception:
+            log.opt(exception=True).warning('保存设备属性快照失败，did={}，model={}', route.did, route.model)
 
     @classmethod
     async def touch(cls, *, route: MQTTEventRoute, timestamp: float | None = None) -> None:
+        """设备事件到达时只刷新消息时间和快照有效期，保留已有属性。"""
         if not route.did:
             return
 
@@ -202,11 +213,12 @@ class SnapStore:
 
         try:
             await cls._save_snapshot(snapshot)
-        except Exception as exc:
-            log.debug(f'touch device state failed, did={route.did}, error={exc}', exc_info=True)
+        except Exception:
+            log.opt(exception=True).warning('刷新设备快照时间失败，did={}，model={}', route.did, route.model)
 
     @classmethod
     async def get(cls, did: str) -> dict[str, Any] | None:
+        """返回最新快照，缓存不存在或无法解析时返回 None。"""
         snapshot = await cls._load_snapshot(did)
         if snapshot is None:
             return None

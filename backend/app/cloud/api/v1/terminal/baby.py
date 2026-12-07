@@ -122,7 +122,7 @@ async def get_event(
         end_time: Annotated[str | None, Query(description='MongoDB 查询结束时间')] = None,
         category: Annotated[str | None, Query(description='MongoDB 事件分类')] = None,
         service: Annotated[str | None, Query(description='MongoDB 服务来源')] = None,
-        limit: Annotated[int, Query(description='MongoDB 返回条数', ge=1, le=50000)] = 100,
+        limit: Annotated[int, Query(description='MongoDB 返回条数', ge=1, le=500)] = 100,
 ) -> ResponseSchemaModel[MongoUsageDetail]:
     data = await usage_service.query_mongodb(
         db=db,

@@ -24,6 +24,7 @@ from backend.app.cloud.schema.usage import (
 )
 from backend.app.cloud.service.device.store.event_store import event_store
 from backend.common.exception import errors
+from backend.common.log import log
 from backend.common.providers.viking_memory import viking_memory_client
 from backend.core.conf import settings
 from backend.database.mongo import mongo
@@ -175,6 +176,9 @@ class UsageService:
                 items=items,
             )
         except Exception as exc:
+            log.opt(exception=True).warning(
+                '查询宝宝设备事件失败，baby_id={}，did={}，model={}', baby_id, device.did, device.model,
+            )
             return MongoUsageDetail(
                 enabled=settings.MONGODB_ENABLED,
                 ready=mongo.ready,
