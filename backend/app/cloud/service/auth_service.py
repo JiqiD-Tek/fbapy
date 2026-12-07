@@ -11,6 +11,7 @@ from backend.app.cloud.crud.crud_device import device_dao
 from backend.app.cloud.model import Device
 from backend.app.cloud.model.m2m import user_device
 from backend.app.cloud.model.user import User
+from backend.app.cloud.service.quota_service import quota_service
 from backend.app.cloud.schema.device.device import CreateDeviceParam
 from backend.app.cloud.schema.token import (
     GetLoginToken,
@@ -289,7 +290,9 @@ class AuthService:
             openid=openid,
             username='',
         )
-        return await user_dao.create(db, user_param)
+        user = await user_dao.create(db, user_param)
+        await quota_service.get_or_create_account(db, user.id)
+        return user
 
     @classmethod
     async def update_mini_program_profile(
@@ -367,6 +370,7 @@ class AuthService:
         if user is None:
             user_param = CreateUserParam.model_construct(phone=phone, email=email, username='')
             user = await user_dao.create(db, user_param)
+            await quota_service.get_or_create_account(db, user.id)
 
         return user
 

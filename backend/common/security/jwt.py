@@ -186,6 +186,14 @@ def jwt_authentication_verify(
 DependsJwtAuth = Depends(jwt_authentication_verify)
 
 
+def terminal_user_verify(request: Request, _token: str = DependsJwtAuth) -> None:
+    if not isinstance(request.user, GetUserInfoDetail):
+        raise errors.ForbiddenError(msg='请使用终端用户账户')
+
+
+DependsTerminalAuth = Depends(terminal_user_verify)
+
+
 def superuser_verify(request: Request, _token: str = DependsJwtAuth) -> bool:
     """
     验证当前用户超级管理员权限

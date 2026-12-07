@@ -145,6 +145,7 @@ class HuoshanToyStoryScriptResult(HuoshanSchemaBase):
     lines: list[HuoshanToyStoryScriptLine] = Field(default_factory=list, description='生成的剧本台词列表')
     baby_id: int | None = Field(None, gt=0, description='任务归属的宝宝 ID，NULL 表示平台任务')
     device_did: str | None = Field(None, exclude=True, description='内部设备 DID')
+    billing_user_id: int | None = Field(None, exclude=True, description='提交任务时的额度主用户')
     is_completed: bool = Field(description='故事剧本生成是否完成')
     task_status: int = Field(description='任务状态')
     error_message: str | None = Field(None, description='任务错误信息')

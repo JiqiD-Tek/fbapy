@@ -378,6 +378,9 @@ class Settings(BaseSettings):
     MINI_ACCESS_TOKEN_REDIS_PREFIX: str = 'fba:mini:access_token'
     MINI_ACCESS_TOKEN_EXPIRE_BUFFER_SECONDS: int = 300
 
+    QUOTA_INITIAL_QUANTITY: int = Field(1_000_000, ge=0, le=2 ** 63 - 1)
+    QUOTA_UNITS_PER_FEN: int | None = Field(None, gt=0, le=2 ** 31 - 1)
+
     # WeChat Pay V3 (JSAPI)
     WECHAT_PAY_APPID: str = ''
     WECHAT_PAY_MCH_ID: str = ''

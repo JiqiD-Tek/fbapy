@@ -612,6 +612,7 @@ class HuoshanVoiceService:
         try:
             payload = normalized_result.model_dump()
             payload['device_did'] = normalized_result.device_did
+            payload['billing_user_id'] = normalized_result.billing_user_id
             await redis_client.set(
                 cls._toy_story_script_task_key(normalized_result.task_id),
                 json.dumps(payload, ensure_ascii=False, separators=(',', ':')),
@@ -625,19 +626,14 @@ class HuoshanVoiceService:
         if result.device_did is None:
             return
 
-        try:
-            async with async_db_session.begin() as db:
-                await quota_service.record_usage(
-                    db=db,
-                    did=result.device_did,
-                    event_type='STORY',
-                    event_key=result.task_id,
-                    asr_seconds=0,
-                    asr_characters=len(result.text),
-                    tts_characters=sum(len(line.text) for line in result.lines),
-                )
-        except Exception as exc:
-            log.error(f'玩偶故事剧本使用量记录失败：task_id={result.task_id}，error={exc!r}')
+        if result.billing_user_id is None:
+            raise errors.RequestError(msg='故事任务缺少提交时的额度账户')
+        async with async_db_session.begin() as db:
+            await quota_service.settle_story(db, result.billing_user_id, result.device_did, result.task_id, {
+                'asr_seconds': 0,
+                'asr_characters': len(result.text),
+                'tts_characters': sum(len(line.text) for line in result.lines),
+            })
 
     @classmethod
     async def get_toy_story_script(cls, task_id: str) -> HuoshanToyStoryScriptResult:
@@ -850,8 +846,9 @@ class HuoshanVoiceService:
             device_did: str | None = None,
     ) -> HuoshanToyStoryScriptResult:
         baby_id = None
+        billing_user_id = None
         if device_did is not None:
-            await quota_service.ensure_quota_available(db=db, did=device_did)
+            billing_user_id = await quota_service.story_billing_user(db, device_did)
             baby = await baby_service.get_by_device_did(db=db, did=device_did)
             if baby is None:
                 raise errors.RequestError(msg='当前设备未绑定宝宝')
@@ -892,6 +889,7 @@ class HuoshanVoiceService:
             lines=[],
             baby_id=baby_id,
             device_did=device_did,
+            billing_user_id=billing_user_id,
             is_completed=False,
             task_status=STORY_TASK_STATUS_PROCESSING,
             error_message=None,

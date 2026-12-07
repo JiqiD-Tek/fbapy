@@ -19,6 +19,7 @@ from backend.app.cloud.api.v1.terminal.firmware import router as firmware_router
 from backend.app.cloud.api.v1.terminal.user import router as user_router
 from backend.app.cloud.api.v1.terminal.home import router as home_router
 from backend.app.cloud.api.v1.terminal.quota import router as quota_router
+from backend.app.cloud.api.v1.terminal.recharge import router as recharge_router
 
 router = APIRouter()
 
@@ -33,3 +34,4 @@ router.include_router(firmware_router, prefix='/firmware', tags=['固件管理']
 router.include_router(user_router, prefix='/user', tags=['用户管理'])
 router.include_router(home_router, prefix='/home', tags=['首页'])
 router.include_router(quota_router, prefix='/quota', tags=['额度'])
+router.include_router(recharge_router, prefix='/recharge', tags=['充值'])

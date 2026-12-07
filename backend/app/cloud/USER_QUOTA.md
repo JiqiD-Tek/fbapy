@@ -12,11 +12,9 @@
 |------------------|--------|----------------------|
 | id               | BIGINT | 主键                   |
 | user_id          | BIGINT | 额度所属用户 ID，非空、唯一      |
-| balance_quantity | BIGINT | 尚未消费的总额度，包含冻结额度，默认 0 |
-| frozen_quantity  | BIGINT | 已预占但未结算的额度，默认 0      |
+| balance_quantity | BIGINT | 当前可用额度，默认 0 |
 
-可用额度为 `balance_quantity - frozen_quantity`。
-数据库约束保证 `0 <= frozen_quantity <= balance_quantity`。
+数据库约束保证 `balance_quantity >= 0`。用户注册时创建账户，已有用户缺少账户时在首次访问额度或充值到账时补建。开户赠送量由 `QUOTA_INITIAL_QUANTITY` 配置，同一账户只发一次，并记入 GRANT 流水。
 额度使用整数单位；充值的人民币金额和兑换额度由后续充值订单记录。
 本账户不按日或周自动清零；如后续需要周期赠送额度，需要另行定义其有效期和消耗规则。
 
@@ -30,8 +28,8 @@
 | user_id        | BIGINT          | 额度所属用户 ID，非空                                                  |
 | change_type    | VARCHAR(16)     | RECHARGE 充值、GRANT 赠送、CHAT 对话消费、STORY 故事消费、REFUND 退款、ADJUST 调整 |
 | business_key   | VARCHAR(256)    | 服务端业务幂等标识，非空                                                  |
-| quantity_delta | BIGINT          | 本次变更量，增加为正、扣减为负，不允许为 0                                        |
-| balance_after  | BIGINT          | 变更后的总额度，包含冻结额度，不允许小于 0                                        |
+| quantity_delta | BIGINT          | 实际账户变更量，增加为正、扣减为负，CHAT 和 STORY 在零余额时允许为 0 |
+| balance_after  | BIGINT          | 变更后的账户余额，不允许小于 0                                        |
 | did            | VARCHAR(64)，可空  | 实际使用设备 DID，非设备业务为空                                            |
 | usage_metrics  | JSON，可空        | 原始用量指标，如 ASR 时长、识别字符数、TTS 字符数                         |
 | remark         | VARCHAR(500)，可空 | 变更说明                                                          |
@@ -43,18 +41,17 @@
 REFUND 的方向由 `quantity_delta` 表示：退还使用额度为正，退回充值并收回额度为负。
 
 此模型不继承逻辑删除字段；后续服务应仅追加变更记录，通过新的调整记录纠错。
-冻结和解冻尚未接入，当前变更记录描述实际增加或扣减额度，不能将冻结动作记作消费。
 
 ## 使用记录约定
 
-消费：`change_type` 为 CHAT 或 STORY，`quantity_delta` 为负，填写用户、设备和 `usage_metrics`。
+消费：`change_type` 为 CHAT 或 STORY，`quantity_delta` 为负或零，填写用户、设备和 `usage_metrics`。
 例如：`{"asr_seconds":30,"asr_characters":100,"tts_characters":100}`。
 充值和赠送：`quantity_delta` 为正，设备和 `usage_metrics` 为空。
-本次消费额度为 `-quantity_delta`，不再重复保存 `quantity`。
+实际扣款为 `-quantity_delta`。原始用量按 `UsageCalculator` 换算，超过余额时只扣完余额；完整原始用量保留在 `usage_metrics`，不会因余额不足而丢弃。
 按用户或设备汇总消费时，应筛选 `change_type IN ('CHAT', 'STORY')`；退款记录单独统计。
 时间查询和日期汇总使用 `created_time`，当前没有单独的 usage_date 字段。
 原始计量数据由后续服务校验为非负数，非使用业务和未知原始计量数据使用 NULL，不能当作 0。
-当前设计覆盖实际额度变更，不将尚未扣费的请求或零扣费的遥测事件混入额度变更表。
+零余额时的已完成消费同样保存流水，实际扣款为零。相同事件在充值后重试会读取已有流水，避免再次扣款。
 
 `user_id` 为必填字段。
 新消费必须由服务端确定并保存 `user_id`，异步任务应使用开始时确定的计费归属。
@@ -64,22 +61,73 @@ REFUND 的方向由 `quantity_delta` 表示：退还使用额度为正，退回�
 账户沿用项目基类的时间、逻辑删除字段；额度变更记录仅包含时间字段。
 上述 ID 均为逻辑关联，当前模型不增加数据库外键。
 
-## 当前实施范围
+## 设备申请与结算
 
-当前已接入设备额度查询、设备使用结算、用户额度查询、充值订单和额度流水接口。
-设备使用结算会在同一事务内锁定用户账户、扣减余额并写入 UserQuotaChange，业务键用于幂等。
+一个设备可以绑定多个用户。首次绑定默认成为主用户，此后新增绑定默认为普通用户。主用户解绑后，有效绑定可通过绑定接口显式设置 `is_primary=true` 承担后续用量。
 
-切换目标是让 CHAT 和 STORY 直接使用用户账户。新流程接管设备上报和故事任务后，下线旧的 GET/POST `/device/usage`、设备周期配额配置及 `u_device_usage`、`u_device_usage_event` 两张表。切换前已执行的任务应在旧流程结清，新的计费请求使用新发放的业务标识，避免设备重试历史事件时扣减用户余额。
+设备调用 `GET /terminal/quota/device`，通过设备鉴权后直接获取主用户 `user` 和当前可用额度 `balance_quantity`。查询无需业务参数。
 
-## 建议的并发扣费流程
+使用完成后调用 `POST /terminal/quota/device/usage`，传入查询得到的 `user.id`（字段名为 `quota_user_id`）、`event_type`、设备生成的全局唯一 `event_key` 和三项用量 `asr_seconds`、`asr_characters`、`tts_characters`。CHAT 同时上报 `content.user_message` 和 `content.replies`。
 
-一个用户可以绑定多台设备，一个设备也可以绑定多个用户。`u_user_device.is_primary` 标识设备额度主用户，首次绑定自动设为主用户，后续绑定默认不是主用户。设备额度始终从主用户账户读取和扣减。
+服务端按设备回传的 `quota_user_id` 锁定账户并结算，设备应保留本次使用开始时查询到的用户 ID。期间切换主用户或解除原用户绑定，已产生的用量仍计入原用户。结算响应返回本次扣费的用户及余额，后续查询额度返回新的主用户。余额不足时扣至零并保留完整用量与聊天记录，故事结算采用同样规则。扣费、消费流水、聊天记录在同一事务内提交，重试时沿用相同用户 ID 和事件标识。
 
-1. 对单次费用已知的业务，在同一事务内按业务键防重、按可用余额条件扣款、追加消费流水。两台设备同时请求时，对同一用户账户的更新由数据库串行处理。
-2. 对完成后才知道实际用量的业务，建议为每笔任务持久化业务键、用户、设备、预占量、状态和到期时间。若复用已有的持久化任务表，可直接保存这些字段；否则使用独立预占表，沿用账户的 `frozen_quantity` 作为冻结总额。
-3. 启动任务前，在短事务内创建唯一预占记录并执行带条件的账户更新。仅当 `balance_quantity - frozen_quantity >= 本次预占量` 时增加冻结总额，任一步失败整体回滚。提交成功后启动外部 AI 调用。
-4. 结算时锁定预占记录，验证当前状态，在同一事务中按实际用量扣减余额、释放该任务的全部预占、追加消费流水，并将预占标记为已结算。失败或取消且确认无消费时只释放预占。重复回调读取已处理结果。
-5. 为每次调用设置可执行的用量上限，使实际费用受已预占额度覆盖。流式对话可分段追加预占，追加失败时停止下一段。有超时任务时先核实执行结果：已完成的补结算，已终止的释放，仍在执行的继续跟踪。结算与释放使用同一个状态条件，避免重复处理。
+用户接口位于 `/terminal/quota` 下。`GET /me` 返回账户额度，`GET /changes` 返回变更流水，`GET /usage` 仅返回消费记录。
+
+`POST /terminal/recharge` 按 `amount_fen` 创建订单，到账量由服务端配置 `QUOTA_UNITS_PER_FEN` 计算。`GET /terminal/recharge` 分页查询本人的订单。微信支付通知地址配置为 `/terminal/recharge/notify` 对应的完整公网 URL。
+
+### 已部署额度账户表的升级
+
+允许消费事件在零余额时记账，需要替换旧版流水表上的非零约束。已建表时执行对应数据库的 SQL。
+
+MySQL 8
+
+```sql
+ALTER TABLE u_user_quota_change
+    DROP CHECK ck_user_quota_change_delta_nonzero,
+    ADD CONSTRAINT ck_user_quota_change_delta_valid
+        CHECK (quantity_delta <> 0 OR change_type IN ('CHAT', 'STORY'));
+```
+
+PostgreSQL
+
+```sql
+ALTER TABLE u_user_quota_change
+    DROP CONSTRAINT ck_user_quota_change_delta_nonzero,
+    ADD CONSTRAINT ck_user_quota_change_delta_valid
+        CHECK (quantity_delta <> 0 OR change_type IN ('CHAT', 'STORY'));
+```
+
+若旧版 `u_user_quota` 已建表，部署新代码后执行对应数据库的 SQL。
+
+MySQL 8
+
+```sql
+ALTER TABLE u_user_quota
+    DROP CHECK ck_user_quota_frozen_nonnegative,
+    DROP CHECK ck_user_quota_frozen_balance,
+    DROP COLUMN frozen_quantity;
+```
+
+PostgreSQL
+
+```sql
+ALTER TABLE u_user_quota DROP COLUMN frozen_quantity;
+```
+
+### 已部署设备绑定表的升级
+
+如果旧库的 `u_user_device` 尚无 `is_primary` 列，在切换应用前暂停绑定写入并一次性执行以下 SQL。每台设备按最早插入的绑定记录回填。已经指定主用户的库跳过此步骤。
+
+```sql
+ALTER TABLE u_user_device ADD COLUMN is_primary BOOLEAN NOT NULL DEFAULT FALSE;
+UPDATE u_user_device SET is_primary = TRUE
+WHERE id IN (
+    SELECT first_id FROM (
+        SELECT MIN(id) AS first_id FROM u_user_device GROUP BY device_id
+    ) AS first_bindings
+);
+CREATE INDEX idx_user_device_device_primary ON u_user_device (device_id, is_primary);
+```
 
 ## 充值流水：u_user_quota_recharge
 

@@ -3,60 +3,49 @@ from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, StringConstraints, model_validator
 
-from backend.app.cloud.schema.user import GetUserInfoDetail
+from backend.app.cloud.schema.device.device_chat import DeviceChatContent
 from backend.common.schema import SchemaBase
 
 DeviceUsageEventType = Literal['CHAT', 'STORY']
+EventKey = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
 
 
 class UpdateDeviceUsageParam(SchemaBase):
     model_config = ConfigDict(extra='forbid')
     event_type: DeviceUsageEventType
-    event_key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
+    event_key: EventKey
+    quota_user_id: int = Field(gt=0, description='本次使用开始时查询到的用户 ID，结算时按该用户扣费')
     asr_seconds: int = Field(ge=0)
     asr_characters: int = Field(ge=0)
     tts_characters: int = Field(ge=0)
+    content: DeviceChatContent | None = Field(None, description='对话结算时上报本轮聊天内容')
 
     @model_validator(mode='after')
     def validate_usage(self) -> 'UpdateDeviceUsageParam':
-        if self.asr_seconds == 0 and self.asr_characters == 0 and self.tts_characters == 0:
-            raise ValueError('Usage values cannot all be zero')
+        if not any((self.asr_seconds, self.asr_characters, self.tts_characters)):
+            raise ValueError('结算用量必须大于零')
+        if (self.content is not None) != (self.event_type == 'CHAT'):
+            raise ValueError('CHAT 结算必须提供 content，STORY 结算应省略 content')
         return self
+
+
+class QuotaUser(SchemaBase):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    nickname: str | None = None
+    avatar: str | None = None
 
 
 class DeviceUsageQuotaResult(SchemaBase):
     did: str
-    quota_user: GetUserInfoDetail | None = None
-    balance_quantity: int | None = Field(None, ge=0)
-    frozen_quantity: int | None = Field(None, ge=0)
-    available_quantity: int | None = Field(None, ge=0)
+    user: QuotaUser
+    balance_quantity: int = Field(ge=0, description='当前可用额度')
 
 
 class UserQuotaDetail(SchemaBase):
     model_config = ConfigDict(from_attributes=True)
     user_id: int
-    balance_quantity: int = Field(ge=0)
-    frozen_quantity: int = Field(ge=0)
-    available_quantity: int = Field(ge=0)
-
-
-class CreateQuotaRechargeParam(SchemaBase):
-    description: str = Field(min_length=1, max_length=128)
-    amount_fen: int = Field(gt=0)
-    credit_quantity: int = Field(gt=0)
-
-
-class QuotaRechargeDetail(SchemaBase):
-    model_config = ConfigDict(from_attributes=True)
-    recharge_no: str
-    description: str
-    amount_fen: int
-    credit_quantity: int
-    status: str
-    prepay_id: str | None = None
-    paid_time: datetime | None = None
-    created_time: datetime
-    pay_params: dict[str, str] | None = None
+    balance_quantity: int = Field(ge=0, description='当前可用额度')
 
 
 class QuotaChangeDetail(SchemaBase):

@@ -16,18 +16,13 @@ class UserQuota(Base):
     __table_args__ = (
         sa.UniqueConstraint('user_id', name='uq_user_quota_user'),
         sa.CheckConstraint('balance_quantity >= 0', name='ck_user_quota_balance_nonnegative'),
-        sa.CheckConstraint('frozen_quantity >= 0', name='ck_user_quota_frozen_nonnegative'),
-        sa.CheckConstraint('frozen_quantity <= balance_quantity', name='ck_user_quota_frozen_balance'),
         {'comment': '用户共享额度账户'},
     )
 
     id: Mapped[id_key] = mapped_column(init=False)
     user_id: Mapped[int] = mapped_column(sa.BigInteger, comment='额度所属用户 ID')
     balance_quantity: Mapped[int] = mapped_column(
-        sa.BigInteger, default=0, server_default='0', comment='剩余总额度，包含冻结额度，统一用量单位',
-    )
-    frozen_quantity: Mapped[int] = mapped_column(
-        sa.BigInteger, default=0, server_default='0', comment='已预占但未结算的额度，可用额度为剩余总额度减冻结额度',
+        sa.BigInteger, default=0, server_default='0', comment='用户当前可用额度，统一用量单位',
     )
 
 
@@ -37,7 +32,10 @@ class UserQuotaChange(DataClassBase, DateTimeMixin):
     __tablename__ = 'u_user_quota_change'
     __table_args__ = (
         sa.UniqueConstraint('change_type', 'business_key', name='uq_user_quota_change_business'),
-        sa.CheckConstraint('quantity_delta <> 0', name='ck_user_quota_change_delta_nonzero'),
+        sa.CheckConstraint(
+            "quantity_delta <> 0 OR change_type IN ('CHAT', 'STORY')",
+            name='ck_user_quota_change_delta_valid',
+        ),
         sa.CheckConstraint('balance_after >= 0', name='ck_user_quota_change_balance_nonnegative'),
         sa.Index('idx_user_quota_change_user_time', 'user_id', 'created_time'),
         sa.Index('idx_user_quota_change_did_time', 'did', 'created_time'),
@@ -52,8 +50,10 @@ class UserQuotaChange(DataClassBase, DateTimeMixin):
     business_key: Mapped[str] = mapped_column(
         sa.String(256), comment='服务端业务幂等标识，如充值订单号、对话事件标识、故事任务标识',
     )
-    quantity_delta: Mapped[int] = mapped_column(sa.BigInteger, comment='额度变动量，增加为正、扣减为负，统一用量单位')
-    balance_after: Mapped[int] = mapped_column(sa.BigInteger, comment='变更后的剩余总额度，包含冻结额度')
+    quantity_delta: Mapped[int] = mapped_column(
+        sa.BigInteger, comment='额度变动量，增加为正、扣减为负，消费可因余额为零而记零',
+    )
+    balance_after: Mapped[int] = mapped_column(sa.BigInteger, comment='变更后的额度余额')
 
     did: Mapped[str | None] = mapped_column(sa.String(64), default=None, comment='实际使用设备 DID，非设备业务为空')
     usage_metrics: Mapped[dict[str, int] | None] = mapped_column(

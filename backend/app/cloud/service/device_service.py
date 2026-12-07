@@ -72,12 +72,13 @@ class DeviceService:
     ) -> None:
         if await user_dao.get(db, obj.user_id) is None:
             raise errors.NotFoundError(msg='用户不存在')
-        if (device := await device_dao.get(db, obj.device_id)) is None:
+        if await db.scalar(select(Device.id).where(Device.id == obj.device_id).with_for_update()) is None:
             raise errors.NotFoundError(msg='设备不存在')
 
         result = await db.execute(
             select(user_device.c.user_id, user_device.c.is_primary)
             .where(user_device.c.device_id == obj.device_id)
+            .with_for_update()
         )
         bound_rows = result.all()
         bound_user_ids = {int(row.user_id) for row in bound_rows}
