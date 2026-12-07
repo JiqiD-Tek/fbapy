@@ -139,7 +139,7 @@ class QuotaService:
         if initial:
             db.add(UserQuotaChange(
                 user_id=user_id, change_type='GRANT', business_key=f'welcome:{user_id}',
-                quantity_delta=initial, balance_after=initial, remark='首次开户赠送额度',
+                quantity_delta=initial, balance_after=initial,
             ))
         await db.flush()
         return user_quota
@@ -149,13 +149,13 @@ class QuotaService:
             db: AsyncSession, user_quota: UserQuota, did: str, event_type: str, event_key: str,
             metrics: dict[str, int],
     ) -> UserQuotaChange:
-        """调用方已锁定账户；重复事件返回原流水，保持首次结算时间。"""
+        """在已锁定账户上扣费，同一业务标识只结算一次并返回首次流水。"""
         stmt = select(UserQuotaChange).where(
             UserQuotaChange.change_type == event_type, UserQuotaChange.business_key == event_key,
         ).with_for_update()
         previous = await db.scalar(stmt)
         if previous is not None:
-            if previous.user_id != user_quota.user_id or previous.did != did or previous.usage_metrics != metrics:
+            if previous.user_id != user_quota.user_id or previous.did != did:
                 log.warning(
                     '消费事件重试信息不一致，did={}，user_id={}，event_type={}，event_key={}，原流水ID={}',
                     did, user_quota.user_id, event_type, event_key, previous.id,
@@ -180,7 +180,6 @@ class QuotaService:
             did=did,
             quantity_delta=-charged_quantity,
             balance_after=user_quota.balance_quantity,
-            usage_metrics=metrics,
         )
         db.add(change)
         await db.flush()

@@ -228,7 +228,6 @@ class RechargeService:
             business_key=recharge.recharge_no,
             quantity_delta=recharge.credit_quantity,
             balance_after=quota.balance_quantity,
-            remark='额度充值',
         ))
 
 

@@ -202,8 +202,11 @@ async def exercise_quota(monkeypatch):
             data = response.raise_for_status().json()['data']
             assert data['balance_quantity'] == 692
             assert str(data['user']['id']) == str(owner.id)
+        # 同一事件重试直接返回原结算结果；不再比对原始用量参数。
+        repeated = await client.post('/quota/device/usage', json={**body, 'content': content, 'tts_characters': 2})
+        assert repeated.raise_for_status().json()['data']['balance_quantity'] == 692
         with pytest.raises(errors.ConflictError):
-            await client.post('/quota/device/usage', json={**body, 'content': content, 'tts_characters': 2})
+            await client.post('/quota/device/usage', json={**body, 'content': content, 'quota_user_id': other.id})
 
         async with sessions.begin() as db:
             assert len(collection.documents) == 1
@@ -257,7 +260,10 @@ async def exercise_quota(monkeypatch):
             assert (await client.post('/recharge/notify')).status_code == 200
         assert (await client.get('/quota/me')).json()['data']['balance_quantity'] == 792
         for path, total in [('/quota/usage', 1), ('/quota/changes', 2), ('/recharge', 1)]:
-            assert (await client.get(path)).raise_for_status().json()['data']['total'] == total
+            page = (await client.get(path)).raise_for_status().json()['data']
+            assert page['total'] == total
+            if path != '/recharge':
+                assert all('usage_metrics' not in item and 'remark' not in item for item in page['items'])
 
         # 故事开始时确定付款人，完成时设备已经换绑。
         metrics = {'asr_seconds': 0, 'asr_characters': 1, 'tts_characters': 1}
@@ -357,7 +363,7 @@ async def exercise_quota(monkeypatch):
             )) == UserQuotaRecharge.STATUS_PENDING
         assert (await client.get('/quota/me')).json()['data']['balance_quantity'] == 550
 
-        # 实际用量超出余额时扣至零，仍保存完整用量和聊天内容。
+        # 实际用量超出余额时扣至零，并保存实际扣款和聊天内容。
         async with sessions.begin() as db:
             limited_user = User(nickname='额度不足用户')
             db.add(limited_user)
@@ -373,17 +379,17 @@ async def exercise_quota(monkeypatch):
                 select(UserQuotaChange).where(UserQuotaChange.user_id == limited_user.id).order_by(UserQuotaChange.id)
             )).all()
             assert [record.quantity_delta for record in usage_records] == [-100, 0]
-            assert all(record.usage_metrics == metrics and record.balance_after == 0 for record in usage_records)
+            assert all(record.balance_after == 0 for record in usage_records)
             assert len(collection.documents) == 3
             account = await db.scalar(select(UserQuota).where(UserQuota.user_id == limited_user.id))
             account.balance_quantity = 50
         # 零扣费事件已记账，充值后重试也不能再次扣款或重复保存聊天。
         response = await client.post('/quota/device/usage', json={**limited_body, 'event_key': 'empty-chat'})
         assert response.raise_for_status().json()['data']['balance_quantity'] == 50
-        with pytest.raises(errors.ConflictError):
-            await client.post('/quota/device/usage', json={
-                **limited_body, 'event_key': 'empty-chat', 'tts_characters': 2,
-            })
+        repeated = await client.post('/quota/device/usage', json={
+            **limited_body, 'event_key': 'empty-chat', 'tts_characters': 2,
+        })
+        assert repeated.raise_for_status().json()['data']['balance_quantity'] == 50
         # 故事也使用同样的余额封顶结算，并在零余额时保留事件幂等记录。
         for event_key in ['capped-story', 'empty-story']:
             for _ in range(2):

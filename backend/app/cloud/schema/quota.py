@@ -56,6 +56,4 @@ class QuotaChangeDetail(SchemaBase):
     quantity_delta: int
     balance_after: int
     did: str | None = None
-    usage_metrics: dict[str, int] | None = None
-    remark: str | None = None
     created_time: datetime

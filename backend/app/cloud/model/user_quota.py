@@ -6,7 +6,8 @@ from datetime import datetime
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
-from backend.common.model import Base, DataClassBase, DateTimeMixin, TimeZone, id_key
+from backend.common.model import Base, DataClassBase, TimeZone, id_key
+from backend.utils.timezone import timezone
 
 
 class UserQuota(Base):
@@ -26,7 +27,7 @@ class UserQuota(Base):
     )
 
 
-class UserQuotaChange(DataClassBase, DateTimeMixin):
+class UserQuotaChange(DataClassBase):
     """用户额度变更和使用明细，追加记账，不提供逻辑删除字段。"""
 
     __tablename__ = 'u_user_quota_change'
@@ -56,10 +57,9 @@ class UserQuotaChange(DataClassBase, DateTimeMixin):
     balance_after: Mapped[int] = mapped_column(sa.BigInteger, comment='变更后的额度余额')
 
     did: Mapped[str | None] = mapped_column(sa.String(64), default=None, comment='实际使用设备 DID，非设备业务为空')
-    usage_metrics: Mapped[dict[str, int] | None] = mapped_column(
-        sa.JSON, default=None, comment='原始用量指标，如 ASR 时长、识别字符数、TTS 字符数',
+    created_time: Mapped[datetime] = mapped_column(
+        TimeZone, init=False, default_factory=timezone.now, comment='创建时间',
     )
-    remark: Mapped[str | None] = mapped_column(sa.String(500), default=None, comment='额度变更说明')
 
 
 class UserQuotaRecharge(Base):
