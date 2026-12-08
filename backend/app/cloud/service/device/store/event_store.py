@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import uuid
 
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
@@ -22,7 +21,7 @@ if TYPE_CHECKING:
 
 
 class EventStore:
-    """按设备型号存储 MongoDB 事件与聊天记录。"""
+    """按设备型号存储事件与聊天；created_time 统一使用精确到秒的 BSON Date。"""
 
     COLLECTIONS: ClassVar[dict[str, dict[str, str]]] = {
         'js61': {'event': 'js61_events', 'chat': 'js61_chats'},
@@ -30,8 +29,8 @@ class EventStore:
     BABY_ID_CACHE: ClassVar[dict[str, int | None]] = {}
 
     @classmethod
-    def _normalize_text(cls, value: str | None, *, lowercase: bool = False) -> str | None:
-        if value is None:
+    def _normalize_text(cls, value: object, *, lowercase: bool = False) -> str | None:
+        if not isinstance(value, str):
             return None
 
         normalized = value.strip()
@@ -68,14 +67,13 @@ class EventStore:
         cls.BABY_ID_CACHE[cache_key] = baby_id
         return baby_id
 
-    @classmethod
-    def _serialize_message_payload(cls, topic: str, payload: object) -> str:
-        """序列化业务载荷，并限制单条事件保存的文本长度。"""
+    @staticmethod
+    def _serialize_message_payload(payload: object) -> str:
+        """将业务载荷序列化为 JSON 文本，存在 payload 包装时只保存其内容。"""
         if isinstance(payload, dict):
             payload = payload.get('payload', payload)
 
-        text = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
-        return text
+        return json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
 
     @classmethod
     def _resolve_service_name(cls, payload: object) -> str:
@@ -83,14 +81,35 @@ class EventStore:
             service = cls._normalize_text(payload.get('service'))
             if service is not None:
                 return service
-        return 'mqtt'
+        return ''
+
+    @staticmethod
+    def _resolve_toy_ids(payload: object) -> list[int]:
+        """提取玩偶 ID 数组，过滤无效值并按上报顺序去重。"""
+        if not isinstance(payload, dict):
+            return []
+        body = payload.get('payload')
+        toy_ids = body.get('toy_ids', payload.get('toy_ids')) if isinstance(body, dict) else payload.get('toy_ids')
+        if not isinstance(toy_ids, list):
+            return []
+        result = []
+        for toy_id in toy_ids:
+            if isinstance(toy_id, bool) or not isinstance(toy_id, (int, str)):
+                continue
+            try:
+                toy_id = int(toy_id)
+            except ValueError:
+                continue
+            if toy_id > 0 and toy_id not in result:
+                result.append(toy_id)
+        return result
 
     @classmethod
     def _normalize_time_filter(cls, value: datetime | str | None) -> datetime | None:
         if value is None:
             return None
         if isinstance(value, str):
-            return timezone.from_str(value)
+            value = datetime.fromisoformat(value)
         if value.tzinfo is None:
             return value.replace(tzinfo=timezone.tz_info)
         return timezone.from_datetime(value)
@@ -118,7 +137,6 @@ class EventStore:
             baby_id: int,
             start_time: datetime | None,
             end_time: datetime | None,
-            category: str | None,
             service: str | None,
     ) -> dict[str, Any]:
         filters: dict[str, Any] = {'baby_id': baby_id}
@@ -127,12 +145,11 @@ class EventStore:
             if start_time is not None:
                 time_filter['$gte'] = start_time
             if end_time is not None:
-                time_filter['$lte'] = end_time
-            filters['ts'] = time_filter
-        for field_name, field_value in (('category', category), ('service', service)):
-            normalized_value = cls._normalize_text(field_value)
-            if normalized_value is not None:
-                filters[field_name] = normalized_value
+                time_filter['$lt'] = end_time
+            filters['created_time'] = time_filter
+        normalized_service = cls._normalize_text(service)
+        if normalized_service is not None:
+            filters['service'] = normalized_service
         return filters
 
     @classmethod
@@ -141,20 +158,24 @@ class EventStore:
             message_ctx: MQTTMessageContext,
             route: MQTTEventRoute,
             payload: object,
-            event_id: str,
             baby_id: int,
-            model: str,
     ) -> dict[str, Any]:
+        """构建设备事件文档；型号由集合名区分，文档主键由 MongoDB 自动生成。"""
         return {
-            'model': model,
-            'ts': datetime.fromtimestamp(message_ctx.timestamp, tz=timezone.tz_info),
-            'event_id': event_id,
+            # 消息接收时间，用于时间范围查询和排序；不代表设备端的业务发生时间。
+            'created_time': datetime.fromtimestamp(message_ctx.timestamp, tz=timezone.tz_info).replace(microsecond=0),
+            # 入库时关联的宝宝，用于按宝宝查询事件，设备换绑后保留原归属。
             'baby_id': baby_id,
+            # 设备唯一标识，用于追踪事件来源。
             'did': route.did,
-            'category': route.category,
-            'service': cls._resolve_service_name(payload),
+            # 本次事件涉及的玩偶 ID 列表；未上报或全部无效时为空数组。
+            'toy_ids': cls._resolve_toy_ids(payload),
+            # 原始 MQTT 主题，保留型号、设备、消息方向及类型等路由信息，便于排查。
             'topic': message_ctx.topic,
-            'payload': cls._serialize_message_payload(message_ctx.topic, payload),
+            # 载荷外层的业务服务名称，用于筛选事件。
+            'service': cls._resolve_service_name(payload),
+            # JSON 格式的业务载荷文本；存在外层 payload 包装时仅保存其内容。
+            'payload': cls._serialize_message_payload(payload),
         }
 
     @classmethod
@@ -165,8 +186,8 @@ class EventStore:
             return
 
         route = parse_mqtt_topic(message_ctx.topic)
-        if route is None:
-            log.debug('消息主题无效，跳过写入：topic={}', message_ctx.topic)
+        if route is None or route.direction != 'up' or route.category != 'event':
+            log.debug('消息不是设备上行事件，跳过写入：topic={}', message_ctx.topic)
             return
 
         if route.model not in cls.COLLECTIONS:
@@ -178,9 +199,7 @@ class EventStore:
             log.debug('未找到设备对应的宝宝 ID，跳过写入：did={}', route.did)
             return
 
-        document = cls._build_event_document(
-            message_ctx, route, payload, uuid.uuid4().hex, baby_id, route.model,
-        )
+        document = cls._build_event_document(message_ctx, route, payload, baby_id)
         await cls._collection(route.model, 'event').insert_one(document)
 
     @classmethod
@@ -191,11 +210,13 @@ class EventStore:
             baby_id: int,
             start_time: datetime | str | None = None,
             end_time: datetime | str | None = None,
-            category: str | None = None,
             service: str | None = None,
             limit: int = 100,
     ) -> list[dict[str, object]]:
-        """按宝宝、时间及事件来源查询，条数受 MAX_QUERY_ROWS 限制。"""
+        """按宝宝和业务名称查询 [start_time, end_time) 内的事件，最多返回 limit 条。"""
+
+        if limit <= 0:
+            raise ValueError('查询条数必须大于 0')
 
         if model.strip().lower() not in cls.COLLECTIONS or not mongo.ready:
             return []
@@ -205,18 +226,22 @@ class EventStore:
             baby_id=baby_id,
             start_time=range_start,
             end_time=range_end,
-            category=category,
             service=service,
         )
         collection = cls._collection(model, 'event')
-        cursor = collection.find(filters, {'_id': 0, 'model': 0, 'baby_id': 0}).sort('ts', -1).limit(limit)
+        # 只读取接口和报告需要的字段。
+        projection = {'_id': 0, 'created_time': 1, 'did': 1, 'toy_ids': 1, 'topic': 1, 'service': 1, 'payload': 1}
+        cursor = collection.find(filters, projection).sort([('created_time', -1)]).limit(limit)
         return await cursor.to_list()
 
     @classmethod
     async def save_chat(cls, model: str, document: dict[str, Any]) -> None:
         """以固定文档 ID 幂等写入一轮聊天，重试保留首次成功写入的内容。"""
         collection = cls._collection(model, 'chat')
-        document = {**document, 'created_time': document['created_time'].replace(microsecond=0)}
+        created_time = document['created_time']
+        if created_time.tzinfo is None:
+            created_time = created_time.replace(tzinfo=timezone.tz_info)
+        document = {**document, 'created_time': created_time.replace(microsecond=0)}
         try:
             await collection.update_one({'_id': document['_id']}, {'$setOnInsert': document}, upsert=True)
         except DuplicateKeyError:

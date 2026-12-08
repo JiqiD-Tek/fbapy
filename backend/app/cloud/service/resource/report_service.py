@@ -440,7 +440,7 @@ AI 故事创作主题：{encode(previous_week_story_topics)}
             for offset in range((end_date - start_date).days)
         }
         for row in rows:
-            event_time = row.get('ts')
+            event_time = row.get('created_time')
             if not isinstance(event_time, datetime) or not start_date <= event_time.date() < end_date:
                 continue
             usage = daily_usage.setdefault(event_time.date(), cls._new_daily_usage())

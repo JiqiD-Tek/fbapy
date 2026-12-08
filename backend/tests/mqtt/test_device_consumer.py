@@ -16,6 +16,7 @@ from backend.common.mqtt import MQTTMessageContext
 from backend.database.mongo import mongo
 from backend.database.redis import redis_client
 from backend.common.log import log
+from backend.app.cloud.schema.usage import MongoEventDetail
 
 
 def _message(topic: str, payload: bytes) -> MQTTMessageContext:
@@ -98,7 +99,10 @@ def test_event_store_collections_and_generated_mongo_id(monkeypatch: Any) -> Non
         document = events.insert_one.await_args.args[0]
         assert '_id' not in document
         assert document['did'] == 'DEVICE_001' and document['baby_id'] == 123
-        assert document['event_id']
+        assert 'event_id' not in document
+        assert 'model' not in document
+        assert 'category' not in document
+        assert document['toy_ids'] == []
         assert await event_store._resolve_baby_id('DEVICE_001') == 123
         event_store._query_baby_id.assert_awaited_once()
         event_store.invalidate_baby_id_cache('DEVICE_001')
@@ -106,6 +110,32 @@ def test_event_store_collections_and_generated_mongo_id(monkeypatch: Any) -> Non
         assert event_store._query_baby_id.await_count == 2
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(('payload', 'expected'), [
+    ({'toy_ids': [123, 456]}, [123, 456]),
+    ({'payload': {'toy_ids': ['123', '456']}}, [123, 456]),
+    ({'toy_ids': [123], 'payload': {}}, [123]),
+    ({'toy_ids': [123], 'payload': {'toy_ids': [456]}}, [456]),
+    ({'toy_ids': [123], 'payload': {'toy_ids': []}}, []),
+    ({'toy_ids': [123, '123', 456]}, [123, 456]),
+    ({'toy_ids': [True, 0, -1, 'invalid', 1.5, None, {}, [], 123]}, [123]),
+    ({}, []),
+    ({'toy_ids': []}, []),
+    ({'toy_ids': None}, []),
+    ({'toy_ids': 123}, []),
+    ({'toy_ids': '123'}, []),
+    ('payload', []),
+])
+def test_event_document_toy_ids(payload: Any, expected: list[int]) -> None:
+    message = _message('js61/DEVICE_001/up/event', b'{}')
+    route = parse_mqtt_topic(message.topic)
+    document = event_store._build_event_document(message, route, payload, 1)
+    assert document['toy_ids'] == expected
+    assert 'toy_id' not in document
+    assert 'event_id' not in document
+    assert MongoEventDetail.model_validate(document).toy_ids == expected
+    assert MongoEventDetail.model_validate({'created_time': document['created_time']}).toy_ids == []
 
 
 def test_device_consumer_routes_property_and_event(monkeypatch: Any) -> None:

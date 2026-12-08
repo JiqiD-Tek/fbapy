@@ -120,7 +120,6 @@ async def get_event(
         pk: Annotated[int, Path(description='宝宝 ID')],
         start_time: Annotated[str | None, Query(description='MongoDB 查询开始时间')] = None,
         end_time: Annotated[str | None, Query(description='MongoDB 查询结束时间')] = None,
-        category: Annotated[str | None, Query(description='MongoDB 事件分类')] = None,
         service: Annotated[str | None, Query(description='MongoDB 服务来源')] = None,
         limit: Annotated[int, Query(description='MongoDB 返回条数', ge=1, le=500)] = 100,
 ) -> ResponseSchemaModel[MongoUsageDetail]:
@@ -130,7 +129,6 @@ async def get_event(
         baby_id=pk,
         start_time=start_time,
         end_time=end_time,
-        category=category,
         service=service,
         limit=limit,
     )

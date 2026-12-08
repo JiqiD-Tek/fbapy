@@ -149,7 +149,6 @@ class UsageService:
             baby_id: int,
             start_time: datetime | str | None,
             end_time: datetime | str | None,
-            category: str | None,
             service: str | None,
             limit: int = 100,
     ) -> MongoUsageDetail:
@@ -164,7 +163,6 @@ class UsageService:
                 baby_id=baby_id,
                 start_time=start_time,
                 end_time=end_time,
-                category=category,
                 service=service,
                 limit=limit,
             )

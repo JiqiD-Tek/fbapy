@@ -9,21 +9,28 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, field_serializer
 
 from backend.common.schema import SchemaBase
+from backend.utils.timezone import timezone
 
 
 class MongoEventDetail(SchemaBase):
     """MongoDB 事件详情。"""
 
-    ts: datetime | str | int | None = Field(None, description='事件时间')
-    event_id: str | None = Field(None, description='事件 ID')
+    created_time: datetime = Field(description='事件记录创建时间，精确到秒')
+    toy_ids: list[int] = Field(default_factory=list, description='关联的玩偶 ID 列表，未上报时为空数组')
     did: str | None = Field(None, description='设备 DID')
-    category: str | None = Field(None, description='事件分类')
     service: str | None = Field(None, description='服务来源')
     topic: str | None = Field(None, description='MQTT 主题')
     payload: str | None = Field(None, description='事件负载')
+
+    @field_serializer('created_time')
+    def serialize_created_time(self, value: datetime) -> str:
+        """与聊天接口保持一致，按项目时区返回精确到秒的时间。"""
+        if value.tzinfo is not None:
+            value = timezone.from_datetime(value)
+        return value.strftime('%Y-%m-%d %H:%M:%S')
 
 
 class MongoUsageDetail(SchemaBase):
