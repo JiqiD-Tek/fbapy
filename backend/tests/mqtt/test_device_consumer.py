@@ -86,7 +86,11 @@ def test_event_store_collections_and_generated_mongo_id(monkeypatch: Any) -> Non
         collections = {'js61_events': events, 'js61_chats': chats}
         monkeypatch.setattr(mongo, 'collection', collections.__getitem__)
         monkeypatch.setattr(type(mongo), 'ready', property(lambda self: True))
-        monkeypatch.setattr(type(event_store), '_query_baby_id', AsyncMock(return_value=123))
+        session = MagicMock()
+        session.__aenter__ = AsyncMock(return_value=object())
+        monkeypatch.setattr('backend.app.cloud.service.device.store.event_store.async_db_session', lambda: session)
+        query_baby = AsyncMock(return_value=MagicMock(id=123))
+        monkeypatch.setattr('backend.app.cloud.service.device.store.event_store.baby_service.get_by_device_did', query_baby)
         monkeypatch.setattr(type(event_store), 'BABY_ID_CACHE', {})
 
         assert event_store._collection(' JS61 ', 'event') is events
@@ -104,10 +108,19 @@ def test_event_store_collections_and_generated_mongo_id(monkeypatch: Any) -> Non
         assert 'category' not in document
         assert document['toy_ids'] == []
         assert await event_store._resolve_baby_id('DEVICE_001') == 123
-        event_store._query_baby_id.assert_awaited_once()
+        query_baby.assert_awaited_once()
         event_store.invalidate_baby_id_cache('DEVICE_001')
         assert await event_store._resolve_baby_id('DEVICE_001') == 123
-        assert event_store._query_baby_id.await_count == 2
+        assert query_baby.await_count == 2
+        query_baby.return_value = None
+        event_store.invalidate_baby_id_cache('DEVICE_001')
+        assert await event_store._resolve_baby_id('DEVICE_001') is None
+        assert await event_store._resolve_baby_id('DEVICE_001') is None
+        assert query_baby.await_count == 3
+        query_baby.return_value = MagicMock(id=456)
+        event_store.invalidate_baby_id_cache(' DEVICE_001 ')
+        assert await event_store._resolve_baby_id('DEVICE_001') == 456
+        assert query_baby.await_count == 4
 
     asyncio.run(run())
 

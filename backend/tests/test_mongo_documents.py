@@ -81,6 +81,11 @@ def test_event_query_uses_local_time_and_excludes_end_boundary(monkeypatch):
         )
         assert result == rows[:2]
         cursor.limit.assert_called_once_with(10)
+        cursor.limit.reset_mock()
+        assert await event_store.query_events(
+            model='js61', baby_id=1, start_time=start, end_time=end, service='active', limit=None,
+        ) == rows[:2]
+        cursor.limit.assert_not_called()
         with pytest.raises(ValueError):
             await event_store.query_events(model='js61', baby_id=1, limit=0)
         with pytest.raises(ValueError):

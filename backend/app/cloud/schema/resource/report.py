@@ -45,11 +45,11 @@ class PlaybackStat(SchemaBase):
 
 class ReportOverview(SchemaBase):
     current_week_chat_count: int = Field(0, description='本周 AI 对话次数')
-    current_week_favorite_toy: GetToyDetail | None = Field(None, description='本周最常互动的玩偶信息，无互动记录时为 null')
+    current_week_favorite_toy: GetToyDetail | None = Field(None, description='本周使用次数最多的玩偶信息，按设备事件统计，无记录时为 null')
     current_week_play_count: int = Field(0, description='本周播放次数')
     current_week_create_count: int = Field(0, description='本周 AI 剧本创作数量')
     previous_week_chat_count: int = Field(0, description='上周 AI 对话次数')
-    previous_week_favorite_toy: GetToyDetail | None = Field(None, description='上周最常互动的玩偶信息，无互动记录时为 null')
+    previous_week_favorite_toy: GetToyDetail | None = Field(None, description='上周使用次数最多的玩偶信息，按设备事件统计，无记录时为 null')
     previous_week_play_count: int = Field(0, description='上周播放次数')
     previous_week_create_count: int = Field(0, description='上周 AI 剧本创作数量')
 
