@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 from collections import deque
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import httpx
@@ -12,6 +13,7 @@ import pytest
 from backend.app.cloud.schema.resource.huoshan import HuoshanStreamTTSParam
 from backend.app.cloud.service.resource.huoshan.tts import tts_stream_v3, tts_v3
 from backend.app.cloud.service.resource.huoshan.tts.tts_cache import TTSCache
+from backend.common.exception import errors
 
 
 class MockSocket:
@@ -117,3 +119,47 @@ def test_v3_websocket_init_contains_first_phase_options(monkeypatch):
     assert init['pronunciation_dictionary'] == {'tone': ['AI/人工智能']}
     assert init['enable_markdown_filter'] is True
     assert init['text_normalization'] is False
+
+
+@pytest.mark.parametrize('mode', ['complete', 'interrupted', 'provider_error', 'no_audio'])
+def test_complete_audio_synthesis_propagates_failures(monkeypatch, mode):
+    cache = TTSCache()
+
+    def handler(request):
+        events = [] if mode == 'no_audio' else [
+            {'event': 'audio', 'audio': base64.b64encode(b'complete-audio').decode()},
+        ]
+        if mode == 'provider_error':
+            events.append({'event': 'error'})
+        elif mode != 'interrupted':
+            events.append({'event': 'final', 'reason': 'TTS_STREAM_FINAL_REASON_CLOSED'})
+        return httpx.Response(200, text='\n'.join(json.dumps(event) for event in events))
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(tts_v3.httpx, 'AsyncClient', lambda **kwargs: client)
+    monkeypatch.setattr(tts_v3, 'tts_cache', cache)
+    monkeypatch.setattr(tts_v3, 'get_voice_project_for_speaker', lambda _: SimpleNamespace(name='test', api_key='key'))
+
+    async def run():
+        service = tts_v3.TTSV3Service()
+        obj = HuoshanStreamTTSParam(text='故事', speaker='speaker')
+        tokens = []
+        create = cache.create_new_request
+
+        async def create_request():
+            token = await create()
+            tokens.append(token)
+            return token
+
+        monkeypatch.setattr(cache, 'create_new_request', create_request)
+        if mode == 'complete':
+            assert await service.synthesize(obj) == b'complete-audio'
+        else:
+            with pytest.raises(errors.GatewayError):
+                await service.synthesize(obj)
+            with pytest.raises(errors.NotFoundError):
+                await cache.get_audio_bytes(request_id=tokens[0])
+        await asyncio.sleep(0)
+        assert service._tasks == {}
+
+    asyncio.run(run())

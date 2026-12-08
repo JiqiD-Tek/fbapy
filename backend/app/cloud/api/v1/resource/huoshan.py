@@ -70,7 +70,7 @@ async def list_clone_huoshan_voice_statuses(
 # 玩偶剧本
 @router.post(
     '/stories/script',
-    summary='提交玩偶故事剧本生成任务',
+    summary='提交玩偶场景对话生成任务',
     response_model_by_alias=False,
 )
 async def submit_huoshan_toy_story_script(
@@ -85,7 +85,7 @@ async def submit_huoshan_toy_story_script(
 
 @router.get(
     '/stories/script',
-    summary='查询玩偶故事剧本生成任务状态',
+    summary='查询玩偶场景对话生成任务状态',
     response_model_by_alias=False,
     dependencies=[DependsDeviceOrJwtAuth],
 )
@@ -130,7 +130,7 @@ async def synthesize_huoshan_story(
     response_model_by_alias=False,
 )
 async def get_huoshan_story_synthesis(
-        task_id: str = Path(description='火山任务 ID'),
+        task_id: str = Path(description='故事合成本地任务 ID'),
 ) -> ResponseSchemaModel[HuoshanStorySynthesisResult]:
     data = await huoshan_voice_service.get_story_synthesis(task_id=task_id)
     return response_base.success(data=data)

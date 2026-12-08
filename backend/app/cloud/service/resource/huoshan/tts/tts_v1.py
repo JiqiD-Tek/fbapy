@@ -9,7 +9,7 @@ import httpx
 
 from backend.app.cloud.schema.resource.huoshan import HuoshanStreamTTSParam, HuoshanStreamTTSResult
 from backend.app.cloud.service.resource.huoshan.config import (
-    PUBLIC_VOICE_RESOURCE_ID_V1,
+    TTS_RESOURCE_ID_V1,
     get_voice_project_for_speaker,
 )
 from backend.app.cloud.service.resource.huoshan.tts.tts_cache import tts_cache
@@ -37,8 +37,8 @@ class TTSV1Service:
             raise errors.ServerError(msg=f'火山 TTS 1.0 项目未配置访问凭证：project={project.name}')
 
         resource_id = str(obj.resource_id or '').strip()
-        if resource_id and resource_id != PUBLIC_VOICE_RESOURCE_ID_V1:
-            raise errors.RequestError(msg=f'火山 TTS 1.0 仅支持资源 ID：{PUBLIC_VOICE_RESOURCE_ID_V1}')
+        if resource_id and resource_id != TTS_RESOURCE_ID_V1:
+            raise errors.RequestError(msg=f'火山 TTS 1.0 仅支持资源 ID：{TTS_RESOURCE_ID_V1}')
 
         if request_id is None:
             request_id = await tts_cache.create_new_request()

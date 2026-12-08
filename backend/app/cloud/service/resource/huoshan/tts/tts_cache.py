@@ -7,10 +7,18 @@ import uuid
 from collections import deque
 from cachetools import TTLCache
 from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass, field
 from typing import AsyncGenerator
 
 from backend.common.exception import errors
 from backend.common.log import log
+
+
+@dataclass
+class _AudioBuffer:
+    queue: asyncio.Queue[bytes]
+    finished: bool = False
+    read_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 class TTSCache:
@@ -34,7 +42,7 @@ class TTSCache:
         - 使用asyncio时间戳保证事件循环一致性
         - 双层级缓存结构（请求ID -> 音频队列）
         """
-        self._audio_queues: TTLCache[str, asyncio.Queue[bytes]] = TTLCache(
+        self._audio_buffers: TTLCache[str, _AudioBuffer] = TTLCache(
             maxsize=maxsize,
             ttl=ttl,
             timer=time.monotonic,
@@ -46,8 +54,13 @@ class TTSCache:
         """
         async with self._lock:
             request_id = f"tts_{uuid.uuid4().hex}"
-            self._audio_queues[request_id] = asyncio.Queue(maxsize=maxsize)
+            self._audio_buffers[request_id] = _AudioBuffer(asyncio.Queue(maxsize=maxsize))
             return request_id
+
+    def is_finished(self, request_id: str) -> bool:
+        """仅在完整音频仍保留在缓存时返回 True，供重复提交复用。"""
+        buffer = self._audio_buffers.get(request_id)
+        return buffer is not None and buffer.finished
 
     @asynccontextmanager
     async def stream_audio_generator(
@@ -61,9 +74,10 @@ class TTSCache:
         if not target_id:
             raise ValueError("必须指定有效的请求ID")
 
-        queue = self._audio_queues.get(target_id)
-        if queue is None:
+        buffer = self._audio_buffers.get(target_id)
+        if buffer is None:
             raise ValueError(f"请求{target_id}对应的音频队列不存在")
+        queue = buffer.queue
 
         log.debug(f"读取音频长度: {queue.qsize()}")
 
@@ -78,6 +92,8 @@ class TTSCache:
                     cache.append(chunk)
 
                     if chunk == b"":  # 结束信号
+                        if self._audio_buffers.get(target_id) is not buffer:
+                            raise errors.GatewayError(msg=f'语音合成失败或缓存已过期，request_id={target_id}')
                         log.debug(f"读取音频结束信号")
                         break
 
@@ -89,16 +105,21 @@ class TTSCache:
                 log.error(f"音频流生成异常 - {e}", exc_info=True)
                 raise
             finally:
-                # 恢复未消费数据（如果队列已空）
-                if cache and queue.empty():
-                    for data in cache:
-                        queue.put_nowait(data)
+                # 同一请求的读取串行执行，恢复已读前缀，避免播放和拼接分别拿走一部分音频。
+                remaining = []
+                while not queue.empty():
+                    remaining.append(queue.get_nowait())
+                for data in [*cache, *remaining]:
+                    queue.put_nowait(data)
                 log.debug(f"恢复音频长度: {queue.qsize()}")
 
-        try:
-            yield _generator()
-        finally:
-            log.debug(f"音频流生成器关闭，request_id={target_id}")
+        async with buffer.read_lock:
+            generator = _generator()
+            try:
+                yield generator
+            finally:
+                await generator.aclose()
+                log.debug(f"音频流生成器关闭，request_id={target_id}")
 
     async def get_audio_bytes(self, *, request_id: str) -> bytes:
         """等待音频流结束并读取完整音频，保留缓存以供重复读取。"""
@@ -123,9 +144,10 @@ class TTSCache:
         if not target_id:
             raise ValueError("必须指定有效的请求ID")
 
-        queue = self._audio_queues.get(target_id)
-        if queue is None:
+        buffer = self._audio_buffers.get(target_id)
+        if buffer is None:
             raise ValueError(f"请求{target_id}对应的音频队列不存在")
+        queue = buffer.queue
 
         try:
             # 使用put_nowait避免阻塞，队列满时会抛出QueueFull异常
@@ -143,6 +165,19 @@ class TTSCache:
 
         with suppress(Exception):
             await self.append_audio_delta(b'', request_id=target_id)
+            buffer = self._audio_buffers.get(target_id)
+            if buffer is not None:
+                buffer.finished = True
+
+    async def discard_request(self, *, request_id: str) -> None:
+        """合成失败时丢弃不完整音频，并结束已经开始等待的读取方。"""
+        async with self._lock:
+            buffer = self._audio_buffers.pop(request_id, None)
+            if buffer is not None:
+                queue = buffer.queue
+                while not queue.empty():
+                    queue.get_nowait()
+                queue.put_nowait(b'')
 
 
 tts_cache = TTSCache(maxsize=10000, ttl=1800)

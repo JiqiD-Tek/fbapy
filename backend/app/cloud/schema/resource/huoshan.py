@@ -3,13 +3,21 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, ConfigDict, Field, field_validator, model_validator
 
+from backend.app.cloud.service.resource.huoshan.prompt import (
+    DEFAULT_SCENE,
+    DEFAULT_SCRIPT_REQUEST,
+    SCENE_DESCRIPTION,
+    SCENE_PROMPTS,
+    validate_scene,
+)
 from backend.common.schema import SchemaBase
 
 HuoshanVoiceState = Literal['Unknown', 'Training', 'Success', 'Active', 'Expired', 'Reclaimed']
+ToyScriptScene = Annotated[str, AfterValidator(validate_scene), Field(json_schema_extra={'enum': list(SCENE_PROMPTS)})]
 
 
 class HuoshanSchemaBase(SchemaBase):
@@ -38,8 +46,8 @@ class HuoshanVoiceListParam(HuoshanSchemaBase):
 
 class HuoshanToyStoryScriptParam(HuoshanSchemaBase):
     toy_ids: list[int] = Field(min_length=1, max_length=10, description='玩偶 ID 列表')
-    text: str = Field('一个有意思的故事', min_length=1, max_length=2000, description='用户提出的故事要求')
-    c_toy_id: int | None = Field(None, gt=0, description='中心位玩偶 ID，为空表示不指定中心位玩偶')
+    scene: ToyScriptScene = Field(DEFAULT_SCENE, description=SCENE_DESCRIPTION)
+    text: str = Field(DEFAULT_SCRIPT_REQUEST, min_length=1, max_length=2000, description='用户创作要求，如故事主题或飞花令关键字')
 
     @field_validator('toy_ids')
     @classmethod
@@ -50,25 +58,24 @@ class HuoshanToyStoryScriptParam(HuoshanSchemaBase):
     @classmethod
     def normalize_text(cls, value: Any) -> Any:
         if value is None:
-            return '一个有意思的故事'
+            return DEFAULT_SCRIPT_REQUEST
         if isinstance(value, str):
-            return value.strip() or '一个有意思的故事'
+            return value.strip() or DEFAULT_SCRIPT_REQUEST
         return value
-
-    @model_validator(mode='after')
-    def validate_c_toy_id(self) -> 'HuoshanToyStoryScriptParam':
-        if self.c_toy_id is not None and self.c_toy_id not in self.toy_ids:
-            raise ValueError('中心位玩偶 ID 必须包含在玩偶 ID 列表中')
-        return self
 
 
 class HuoshanStorySynthesisParam(HuoshanSchemaBase):
-    story_content: str = Field(description='故事内容')
-    speaker: str = Field(description='说话人 ID，支持克隆声音或公共声音')
+    story_content: str = Field(min_length=1, max_length=5000, description='故事内容，使用 TTS V3 合成')
+    speaker: str = Field(min_length=1, description='说话人 ID，需具备 TTS V3 使用权限')
     speech_rate: int = Field(0, description='语速')
     loudness_rate: int = Field(0, description='音量')
     bgm_song_id: int | None = Field(None, gt=0, description='背景音乐歌曲 ID')
     bgm_volume: int = Field(50, ge=0, le=100, description='背景音乐音量')
+
+    @field_validator('story_content', 'speaker', mode='before')
+    @classmethod
+    def strip_text(cls, value: Any) -> Any:
+        return _strip_required_text(value)
 
 
 class HuoshanPronunciationDictionary(HuoshanSchemaBase):
@@ -136,17 +143,17 @@ class HuoshanToyStoryToyInfo(HuoshanSchemaBase):
 
 
 class HuoshanToyStoryScriptResult(HuoshanSchemaBase):
-    task_id: str = Field(description='故事剧本生成任务 ID')
+    task_id: str = Field(description='场景对话生成任务 ID')
     toy_ids: list[int] = Field(description='请求的玩偶 ID 列表')
-    text: str = Field(description='用户提出的故事要求')
-    c_toy_id: int | None = Field(None, gt=0, description='指定的中心位玩偶 ID')
+    scene: ToyScriptScene = Field(DEFAULT_SCENE, description=SCENE_DESCRIPTION)
+    text: str = Field(description='用户创作要求')
     model: str = Field(description='模型名称')
     toys: list[HuoshanToyStoryToyInfo] = Field(default_factory=list, description='缓存的玩偶快照')
     lines: list[HuoshanToyStoryScriptLine] = Field(default_factory=list, description='生成的剧本台词列表')
     baby_id: int | None = Field(None, gt=0, description='任务归属的宝宝 ID，NULL 表示平台任务')
     device_did: str | None = Field(None, exclude=True, description='内部设备 DID')
     billing_user_id: int | None = Field(None, exclude=True, description='提交任务时的额度主用户')
-    is_completed: bool = Field(description='故事剧本生成是否完成')
+    is_completed: bool = Field(description='场景对话生成是否完成')
     task_status: int = Field(description='任务状态')
     error_message: str | None = Field(None, description='任务错误信息')
 
@@ -203,12 +210,12 @@ class HuoshanStoryBgmInfo(HuoshanSchemaBase):
 
 
 class HuoshanStorySynthesisResult(HuoshanSchemaBase):
-    task_id: str = Field(description='火山任务 ID')
+    task_id: str = Field(description='故事合成本地任务 ID')
     submit_request_id: str | None = Field(None, description='提交请求 ID')
     speaker: str = Field(description='说话人 ID')
     speaker_alias: str | None = Field(None, description='说话人别名')
     speaker_state: HuoshanVoiceState | None = Field(None, description='说话人状态')
-    resource_id: str = Field(description='资源 ID')
+    resource_id: str | None = Field(None, description='旧版任务的资源 ID，TTS V3 不使用')
     audio_format: Literal['mp3'] = Field(description='音频格式')
     bgm: HuoshanStoryBgmInfo | None = Field(None, description='背景音乐信息')
     bgm_volume: int = Field(description='背景音乐音量百分比')

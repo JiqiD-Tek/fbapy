@@ -12,7 +12,7 @@ import websockets
 from websockets.asyncio.client import ClientConnection
 
 from backend.app.cloud.schema.resource.huoshan import HuoshanStreamTTSParam
-from backend.app.cloud.service.resource.huoshan.config import PUBLIC_VOICE_RESOURCE_ID_V2
+from backend.app.cloud.service.resource.huoshan.config import TTS_RESOURCE_ID_V2
 from backend.app.cloud.service.resource.huoshan.tts.tts_cache import tts_cache
 from backend.app.cloud.service.resource.huoshan.tts.tts_v2 import TTSV2Service
 from backend.common.exception import errors
@@ -153,7 +153,7 @@ class TTSStreamV2Service(TTSV2Service):
     ) -> None:
         headers = {
             'X-Api-Key': api_key,
-            'X-Api-Resource-Id': str(obj.resource_id or '').strip() or PUBLIC_VOICE_RESOURCE_ID_V2,
+            'X-Api-Resource-Id': str(obj.resource_id or '').strip() or TTS_RESOURCE_ID_V2,
             'X-Api-Connect-Id': str(uuid.uuid4()),
             'X-Control-Require-Usage-Tokens-Return': '*',
         }

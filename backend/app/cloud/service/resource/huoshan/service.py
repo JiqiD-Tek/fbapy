@@ -1,21 +1,16 @@
-﻿# -*- coding: UTF-8 -*-
+# -*- coding: UTF-8 -*-
 """火山声音、玩偶剧本和故事合成业务服务。"""
 
 from __future__ import annotations
 
 import asyncio
 import json
-import math
 import re
 import uuid
-from contextlib import suppress
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import monotonic
-from typing import TYPE_CHECKING
-
-from pydantic import ValidationError
+from typing import TYPE_CHECKING, NoReturn
 
 from backend.app.cloud.schema.resource.huoshan import (
     HuoshanStoryBgmInfo,
@@ -30,14 +25,27 @@ from backend.app.cloud.schema.resource.huoshan import (
     HuoshanVoiceListResult,
     HuoshanVoiceStatus,
 )
-from backend.app.cloud.schema.resource.script import CreateScriptParam, ScriptLine, ScriptResourceType
+from backend.app.cloud.schema.resource.script import CreateScriptParam, ScriptResourceType
 from backend.app.cloud.service.baby_service import baby_service
 from backend.app.cloud.service.quota_service import quota_service
-from backend.app.cloud.service.toy_service import toy_service
-from backend.app.cloud.service.resource.song_service import song_service
-from backend.app.cloud.service.resource.script_service import script_service
+from backend.app.cloud.service.resource.huoshan.audio_tools import mix_audio_with_bgm, script_audio_builder
+from backend.app.cloud.service.resource.huoshan.client import (
+    HuoshanOpenAPIClient,
+    HuoshanOpenAPIConfig,
+    HuoshanOpenAPIError,
+)
+from backend.app.cloud.service.resource.huoshan.config import (
+    ICL_RESOURCE_ID_V2,
+    get_public_voice,
+    get_voice_name,
+    get_voice_project_for_speaker,
+)
+from backend.app.cloud.service.resource.huoshan.prompt import build_script_messages
 from backend.app.cloud.service.resource.huoshan.tts.tts_cache import tts_cache
-from backend.app.cloud.service.resource.huoshan.tts.tts_stream_v2 import tts_stream_v2_service
+from backend.app.cloud.service.resource.huoshan.tts.tts_v3 import tts_v3_service
+from backend.app.cloud.service.resource.script_service import script_service
+from backend.app.cloud.service.resource.song_service import song_service
+from backend.app.cloud.service.toy_service import toy_service
 from backend.common.exception import errors
 from backend.common.log import log
 from backend.common.providers.ali_oss import oss_client
@@ -47,149 +55,14 @@ from backend.database.db import async_db_session
 from backend.database.redis import redis_client
 from backend.utils.timezone import timezone
 
-from backend.app.cloud.service.resource.huoshan.config import (
-    CLONE_VOICE_RESOURCE_ID_V2,
-    VoiceProfile,
-    get_public_voice,
-    get_voice_name,
-    get_voice_profile,
-    get_voice_project_for_speaker,
-)
-from backend.app.cloud.service.resource.huoshan.audio_tools import (
-    concatenate_audio_segments,
-    mix_audio_with_bgm,
-    probe_audio_duration,
-)
-from backend.app.cloud.service.resource.huoshan.client import HuoshanLongTextTTSClient, HuoshanOpenAPIClient
-from backend.app.cloud.service.resource.huoshan.exceptions import HuoshanAPIError, HuoshanOpenAPIError, HuoshanTTSError
-from backend.app.cloud.service.resource.huoshan.models import HuoshanLongTextTTSConfig, HuoshanOpenAPIConfig
-
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
-    from backend.app.cloud.model import Song
 
 STORY_AUDIO_FORMAT = 'mp3'
-STORY_TTS_REQUEST_TIMEOUT_SECONDS = 60.0  # 长文本合成单次 HTTP 请求超时。
-STORY_SYNTHESIS_QUERY_INTERVAL_SECONDS = 2.0  # 长文本合成任务轮询间隔。
-STORY_SYNTHESIS_TIMEOUT_SECONDS = 900  # 长文本合成等待上限及故事任务缓存时长。
-STORY_TASK_STATUS_PENDING = 0
+STORY_TASK_TTL_SECONDS = 900
 STORY_TASK_STATUS_PROCESSING = 1
 STORY_TASK_STATUS_COMPLETED = 2
 STORY_TASK_STATUS_FAILED = 3
-STORY_AUDIO_PARAMS = {
-    'format': STORY_AUDIO_FORMAT,
-    'sample_rate': 24000,
-    'speech_rate': 0,
-    'loudness_rate': 0,
-    'enable_timestamp': False,
-}
-
-
-class ScriptAudioBuilder:
-    """玩偶剧本音频构建器，负责分段合成、时间轴和完整音频上传。"""
-
-    @staticmethod
-    def format_timestamp(seconds: float) -> str:
-        milliseconds = max(0, round(seconds * 1000))
-        hours, remainder = divmod(milliseconds, 3_600_000)
-        minutes, remainder = divmod(remainder, 60_000)
-        seconds_part, milliseconds_part = divmod(remainder, 1000)
-        return f'{hours:02d}:{minutes:02d}:{seconds_part:02d}.{milliseconds_part:03d}'
-
-    @staticmethod
-    def parse_timestamp(value: str | None) -> float:
-        if not value:
-            return 0.0
-        match = re.fullmatch(r'(\d+):(\d{2}):(\d{2})(?:\.(\d{1,3}))?', value.strip())
-        if not match:
-            return 0.0
-        hours, minutes, seconds = (int(match.group(index)) for index in (1, 2, 3))
-        milliseconds = int((match.group(4) or '').ljust(3, '0') or 0)
-        if minutes >= 60 or seconds >= 60:
-            return 0.0
-        return hours * 3600 + minutes * 60 + seconds + milliseconds / 1000
-
-    @classmethod
-    def get_content_duration(cls, content: list[ScriptLine]) -> int:
-        """根据剧本内容最后一个结束时间计算总时长，单位为秒。"""
-        end_at = max((cls.parse_timestamp(line.end_at) for line in content), default=0.0)
-        return math.ceil(end_at) if end_at > 0 else 0
-
-    async def build(
-            self,
-            result: HuoshanToyStoryScriptResult,
-    ) -> tuple[list[ScriptLine], str]:
-        if not result.lines:
-            raise errors.GatewayError(msg=f'玩偶故事剧本没有台词，task_id={result.task_id}')
-
-        toy_map = {toy.toy_id: toy for toy in result.toys}
-        segment_paths: list[Path] = []
-        content: list[ScriptLine] = []
-        current_offset = 0.0
-
-        with TemporaryDirectory(prefix='huoshan_script_') as temp_dir:
-            temp_path = Path(temp_dir)
-            for index, line in enumerate(result.lines):
-                token = str(line.tts_token or '').strip()
-                if not token:
-                    raise errors.GatewayError(
-                        msg=(
-                            f'玩偶故事剧本台词缺少 tts_token，task_id={result.task_id}，'
-                            f'toy_id={line.toy_id}'
-                        )
-                    )
-                toy = toy_map.get(line.toy_id)
-                if toy is None:
-                    raise errors.GatewayError(msg=f'缺少玩偶信息，toy_id={line.toy_id}')
-
-                if not line.tts_status:
-                    await tts_stream_v2_service.query_and_wait(
-                        obj=HuoshanStreamTTSParam(
-                            text=line.text,
-                            speaker=toy.speaker,
-                            resource_id=toy.resource_id,
-                            speech_rate=toy.speech_rate or 0,
-                            loudness_rate=toy.loudness_rate or 0,
-                        ),
-                        request_id=token,
-                    )
-
-                audio_data = await tts_cache.get_audio_bytes(request_id=token)
-                if not audio_data:
-                    raise errors.GatewayError(
-                        msg=f'玩偶故事剧本台词未返回音频，task_id={result.task_id}，line={index}'
-                    )
-
-                segment_path = temp_path / f'{index:04d}.mp3'
-                segment_path.write_bytes(audio_data)
-                segment_paths.append(segment_path)
-                duration = probe_audio_duration(segment_path)
-                if duration <= 0:
-                    raise errors.GatewayError(
-                        msg=f'玩偶故事剧本台词音频时长无效，task_id={result.task_id}，line={index}'
-                    )
-
-                content.append(ScriptLine(
-                    toy_id=line.toy_id,
-                    text=line.text,
-                    start_at=self.format_timestamp(current_offset),
-                    end_at=self.format_timestamp(current_offset + duration),
-                ))
-                current_offset += duration
-
-            output_path = temp_path / 'complete.mp3'
-            await asyncio.to_thread(concatenate_audio_segments, segment_paths, output_path)
-            output_audio = output_path.read_bytes()
-
-        date_path = timezone.now().strftime('%Y%m%d')
-        oss_key = f'cloud/huoshan/script/{date_path}/{result.task_id}.mp3'
-        play_url = await oss_client.upload_bytes(key=oss_key, data=output_audio)
-        if not play_url:
-            raise errors.GatewayError(msg='完整玩偶故事剧本音频上传失败')
-        return content, play_url
-
-
-script_audio_builder = ScriptAudioBuilder()
 
 
 class HuoshanVoiceService:
@@ -199,35 +72,7 @@ class HuoshanVoiceService:
     STORY_SYNTHESIS_TASK_CACHE_PREFIX = 'fba:huoshan:story:synthesis'
     STORY_SCRIPT_TASK_CACHE_PREFIX = 'fba:huoshan:story:script'
 
-    # 玩偶故事剧本生成提示词和文本解析规则。
-    TOY_STORY_SCRIPT_SYSTEM_PROMPT = (
-        '你是儿童多玩偶对话故事编剧。'
-        '你的任务不是写一组分别好听的台词，而是写一段真正发生交流的故事对话。'
-        '每句台词都必须和上下文有关系，让人物之间像在接话、追问、回应、补充、安慰、提醒、商量或一起解决问题，而不是轮流各说各话。'
-        '故事必须完整，包含明确的开场、推进、变化和收束。'
-        '开场要尽快建立当前情境、目标、发现或问题，不要寒暄太久。'
-        '中段要出现新的变化、小困难、小误会、新发现或小悬念，并通过对话继续推进。'
-        '结尾要完成回应、解决、确认或情绪收束，不能在热闹处突然停止。'
-        '大多数台词都应直接承接上一句中的对象、问题、动作、提议或情绪。'
-        '允许少量台词主动抛出新信息，但抛出后，后续台词必须围绕这件事继续回应、追问、补充或处理。'
-        '如果某句既不回应上一句，也不推进当前共同目标，这句就不应该出现。'
-        '每个玩偶都要保留自身设定带来的说话习惯、关注点、情绪反应和处理方式。'
-        '不同玩偶的差异要体现在内容和互动方式上，而不只是换一个 toy_id 重复同类句子。'
-        '优先使用孩子熟悉的具体动作、感受、环境细节、小发现和小物件，少用抽象总结、说教和概念化表达。'
-        '语言要自然、口语化、顺口、适合儿童听和直接口播。'
-        '单句尽量简洁清楚，长短有变化，避免连续多句同句式、同节奏、同功能。'
-        '避免空话、废话、重复解释、机械轮流发言和没有互动的独白堆叠。'
-        '玩偶差异主要通过台词内容和互动体现，不要在台词里额外解释玩偶身份。'
-        '不要写“科学家的我”“歌手的我”“冒险家的我”“某某的我”这类标签化表达。'
-        '如果指定了 C 位玩偶，该玩偶要承担更多关键推进、核心情绪表达和结尾收束作用，但其他玩偶仍需自然参与，不能完全沦为陪衬。'
-        '如果要求无 C 位或均衡分配，各玩偶的出场和台词量应尽量均衡。'
-        '只输出纯台词。'
-        '不要输出标题、说明、序号、旁白说明、Markdown、JSON 或任何额外内容。'
-        '不要加入“（轻声）”“（大声接）”“（欢快收尾）”这类括号提示。'
-        '不要写“哼唱”“接唱”“合唱”“收尾”这类表演说明。'
-        '不要用引号包裹整句台词。'
-        '每一行只能是一句台词，且必须严格使用格式：[toy_id]台词内容。'
-    )
+    # 所有场景共用的流式台词解析规则。
     TOY_STORY_SCRIPT_MARKER_RE = re.compile(r'\[(\d+)\]')
     TOY_STORY_SCRIPT_LINE_RE = re.compile(r'^\[(\d+)\](.*)$')
     TOY_STORY_SCRIPT_TEXT_PREFIX_RE = re.compile(r'^(?:[\(（][^()\n（）]{1,20}[\)）][\s:：,，、-]*)+')
@@ -238,10 +83,228 @@ class HuoshanVoiceService:
         self._story_synthesis_tasks: dict[str, asyncio.Task[HuoshanStorySynthesisResult]] = {}
         self._toy_story_script_tasks: dict[str, asyncio.Task[HuoshanToyStoryScriptResult]] = {}
 
-    # 声音配置与客户端
+    async def list_clone_voice_statuses(self, obj: HuoshanVoiceListParam) -> list[HuoshanVoiceStatus]:
+        """分页查询克隆声音，补全本地别名及资源信息。"""
+        query = obj.model_copy(deep=True)
+        if query.page_size is None:
+            query.page_size = 100
+        if query.page_number is None:
+            query.page_number = 1
+        if query.state is None:
+            query.state = 'Success'
+
+        result = await self._list_clone_voice_status_page(query)
+        return [self._attach_voice_alias(status) for status in result.statuses]
+
+    async def submit_toy_story_script(
+            self,
+            *,
+            db: AsyncSession,
+            obj: HuoshanToyStoryScriptParam,
+            device_did: str | None = None,
+    ) -> HuoshanToyStoryScriptResult:
+        """校验设备额度和玩偶声音，保存角色快照后启动生成任务。"""
+        baby_id = None
+        billing_user_id = None
+        if device_did is not None:
+            billing_user_id = await quota_service.story_billing_user(db, device_did)
+            baby = await baby_service.get_by_device_did(db=db, did=device_did)
+            if baby is None:
+                raise errors.RequestError(msg='当前设备未绑定宝宝')
+            baby_id = int(baby.id)
+
+        toys = await toy_service.get_toys_by_ids(db=db, toy_ids=obj.toy_ids)
+        toy_infos: list[HuoshanToyStoryToyInfo] = []
+        invalid_toys: list[str] = []
+        for toy in toys:
+            speaker = str(toy.voice_id or '').strip()
+            if not speaker:
+                invalid_toys.append(f'{int(toy.id)}:{str(toy.name or "").strip() or "未命名"}')
+                continue
+            toy_infos.append(
+                HuoshanToyStoryToyInfo(
+                    toy_id=int(toy.id),
+                    name=str(toy.name or '').strip(),
+                    summary=str(toy.summary or '').strip(),
+                    system_prompt=str(toy.system_prompt or '').strip(),
+                    speaker=speaker,
+                    resource_id=str(toy.resource_id or '').strip() or None,
+                    voice_name=str(toy.voice_name or get_voice_name(speaker) or '').strip(),
+                    speech_rate=toy.speech_rate,
+                    loudness_rate=toy.loudness_rate,
+                )
+            )
+
+        if invalid_toys:
+            raise errors.RequestError(msg=f'玩偶必须配置 voice_id 才能播放故事：{", ".join(invalid_toys)}')
+
+        task_result = HuoshanToyStoryScriptResult(
+            task_id=uuid.uuid4().hex,
+            toy_ids=list(obj.toy_ids),
+            scene=obj.scene,
+            text=obj.text,
+            model=DEFAULT_DOUBAO_LITE_MODEL,
+            toys=toy_infos,
+            lines=[],
+            baby_id=baby_id,
+            device_did=device_did,
+            billing_user_id=billing_user_id,
+            is_completed=False,
+            task_status=STORY_TASK_STATUS_PROCESSING,
+            error_message=None,
+        )
+        await self._save_toy_story_script_task_result(task_result)
+        self._start_toy_story_script_processing(task_result.task_id)
+        log.info(
+            f'火山引擎玩偶故事剧本生成任务已提交：task_id={task_result.task_id}, '
+            f'scene={task_result.scene}, toy_ids={task_result.toy_ids}, text={task_result.text!r}, baby_id={baby_id}'
+        )
+        return task_result
 
     @classmethod
-    def _attach_voice_alias(cls, status: HuoshanVoiceStatus) -> HuoshanVoiceStatus:
+    async def get_toy_story_script(cls, task_id: str) -> HuoshanToyStoryScriptResult:
+        """读取当前缓存结构，不在查询或保存时重复拆分已解析的台词。"""
+        try:
+            payload_raw = await redis_client.get(f'{cls.STORY_SCRIPT_TASK_CACHE_PREFIX}:{task_id}')
+        except Exception as exc:
+            raise errors.GatewayError(msg='火山玩偶故事剧本任务结果读取失败') from exc
+
+        if not payload_raw:
+            raise errors.NotFoundError(msg=f'火山玩偶故事剧本任务不存在，task_id={task_id}')
+
+        result = HuoshanToyStoryScriptResult.model_validate_json(payload_raw)
+        pending_lines = [line for line in result.lines if line.tts_token and not line.tts_status]
+        if pending_lines:
+            try:
+                statuses = await redis_client.mget([
+                    cls._story_line_tts_key(task_id, line.tts_token) for line in pending_lines
+                ])
+            except Exception as exc:
+                raise errors.GatewayError(msg='火山玩偶故事台词语音状态读取失败') from exc
+            for line, status in zip(pending_lines, statuses, strict=True):
+                line.tts_status = bool(status)
+        return result
+
+    @classmethod
+    def _story_line_tts_key(cls, task_id: str, token: str) -> str:
+        return f'{cls.STORY_SCRIPT_TASK_CACHE_PREFIX}:{task_id}:tts:{token}'
+
+    async def submit_tts_task(self, *, task_id: str, token: str) -> None:
+        """按台词令牌提交合成，提交成功后才标记已提交。"""
+        result = await self.get_toy_story_script(task_id=task_id)
+        toy_map = {toy.toy_id: toy for toy in result.toys}
+        for line in result.lines:
+            request_id = str(line.tts_token or '').strip()
+            if not request_id:
+                raise errors.GatewayError(
+                    msg=f'玩偶故事剧本台词缺少 tts_token，task_id={result.task_id}，toy_id={line.toy_id}'
+                )
+            if request_id != token:
+                continue
+
+            toy = toy_map.get(line.toy_id)
+            if toy is None:
+                raise errors.GatewayError(msg=f'缺少玩偶信息，toy_id={line.toy_id}')
+
+            if line.tts_status:
+                return
+
+            obj = HuoshanStreamTTSParam(
+                text=line.text,
+                speaker=toy.speaker,
+                resource_id=toy.resource_id,
+                speech_rate=toy.speech_rate or 0,
+                loudness_rate=toy.loudness_rate or 0,
+            )
+            await tts_v3_service.query(obj=obj, request_id=request_id)
+            # 单独保存语音状态，避免覆盖文本流写入的新台词或任务完成状态。
+            await redis_client.set(
+                self._story_line_tts_key(task_id, token), '1', ex=STORY_TASK_TTL_SECONDS,
+            )
+            return
+        raise errors.NotFoundError(msg='故事剧本中不存在该语音令牌')
+
+    async def synthesize_story(
+            self,
+            *,
+            db: AsyncSession,
+            obj: HuoshanStorySynthesisParam,
+    ) -> HuoshanStorySynthesisResult:
+        """校验声音与项目凭证，创建本地任务；实际合成在后台执行。"""
+        speaker = obj.speaker
+        project = get_voice_project_for_speaker(speaker)
+        if not project.api_key:
+            raise errors.ServerError(msg=f'火山 TTS 3.0 项目未配置 API Key：project={project.name}')
+        bgm_song = None
+        if obj.bgm_song_id is not None:
+            bgm_song = await song_service.get_song(db=db, pk=obj.bgm_song_id)
+            if not str(bgm_song.play_url or '').strip():
+                raise errors.RequestError(msg='背景音乐播放地址为空')
+        public_voice = get_public_voice(speaker)
+        voice_status = None if public_voice else await self._get_voice_status(speaker=speaker)
+        result = HuoshanStorySynthesisResult(
+            task_id=uuid.uuid4().hex,
+            speaker=speaker,
+            speaker_alias=voice_status.speaker_alias if voice_status else public_voice.name,
+            speaker_state=voice_status.state if voice_status else None,
+            audio_format=STORY_AUDIO_FORMAT,
+            bgm=(HuoshanStoryBgmInfo(
+                song_id=bgm_song.id,
+                title=bgm_song.title,
+                play_url=str(bgm_song.play_url or '').strip(),
+                artist=bgm_song.artist,
+                duration=bgm_song.duration,
+            ) if bgm_song is not None else None),
+            bgm_volume=obj.bgm_volume if bgm_song is not None else 0,
+            speech_rate=obj.speech_rate,
+            loudness_rate=obj.loudness_rate,
+            is_completed=False,
+            task_status=STORY_TASK_STATUS_PROCESSING,
+        )
+        await self._save_story_synthesis_task_result(result)
+        self._start_story_synthesis_processing(result.task_id, obj.model_copy(deep=True))
+        return result
+
+    async def get_story_synthesis(self, *, task_id: str) -> HuoshanStorySynthesisResult:
+        """读取本地故事合成任务结果，完成后 download_url 为可用音频地址。"""
+        try:
+            payload = await redis_client.get(f'{self.STORY_SYNTHESIS_TASK_CACHE_PREFIX}:{task_id}')
+        except Exception as exc:
+            raise errors.GatewayError(msg='故事合成任务结果读取失败') from exc
+        if not payload:
+            raise errors.NotFoundError(msg=f'故事合成任务不存在，task_id={task_id}')
+        return HuoshanStorySynthesisResult.model_validate_json(payload)
+
+    async def _list_clone_voice_status_page(self, obj: HuoshanVoiceListParam) -> HuoshanVoiceListResult:
+        if obj.speaker_id and (not obj.project_name or obj.project_name == 'default'):
+            obj = obj.model_copy(update={'project_name': get_voice_project_for_speaker(obj.speaker_id).name}, deep=True)
+
+        client = self._create_openapi_client()
+        payload = obj.model_dump(exclude_none=True)
+
+        try:
+            data = await client.batch_list_mega_tts_train_status(payload)
+        except HuoshanOpenAPIError as exc:
+            self._raise_api_error(exc)
+        finally:
+            await client.close()
+
+        return HuoshanVoiceListResult.model_validate(data.get('result') or {})
+
+    async def _get_voice_status(self, *, speaker: str) -> HuoshanVoiceStatus:
+        project_name = get_voice_project_for_speaker(speaker).name
+        result = await self._list_clone_voice_status_page(
+            HuoshanVoiceListParam(project_name=project_name, speaker_ids=[speaker], state=None, page_size=10)
+        )
+        for status in result.statuses:
+            if status.speaker_id == speaker:
+                if status.state not in ('Success', 'Active'):
+                    raise errors.RequestError(msg=f'克隆声音当前不可用，状态={status.state}')
+                return self._attach_voice_alias(status)
+        raise errors.NotFoundError(msg='克隆声音不存在')
+
+    @staticmethod
+    def _attach_voice_alias(status: HuoshanVoiceStatus) -> HuoshanVoiceStatus:
         update_data: dict[str, str] = {}
 
         if not str(status.speaker_alias or '').strip():
@@ -249,7 +312,10 @@ class HuoshanVoiceService:
             if speaker_alias is not None:
                 update_data['speaker_alias'] = speaker_alias
 
-        resource_id = cls._resolve_clone_voice_resource_id(status)
+        resource_id = next((
+            detail.resource_id.strip() for detail in status.model_type_details
+            if detail.resource_id and detail.resource_id.strip()
+        ), ICL_RESOURCE_ID_V2)
         if resource_id and resource_id != str(status.resource_id or '').strip():
             update_data['resource_id'] = resource_id
 
@@ -257,153 +323,124 @@ class HuoshanVoiceService:
             return status
         return status.model_copy(update=update_data, deep=True)
 
-    @staticmethod
-    def _normalize_text(value: object) -> str:
-        return str(value or '').strip()
+    async def _process_toy_story_script(
+            self,
+            task_id: str,
+    ) -> HuoshanToyStoryScriptResult:
+        """消费模型文本流，逐行创建音频令牌；完整生成并结算后标记完成。"""
+        result = await self.get_toy_story_script(task_id)
+        allowed_toy_ids = set(result.toy_ids)
+        toy_map = {toy.toy_id: toy for toy in result.toys}
+        buffer = ''
+        lines = list(result.lines)
 
-    @staticmethod
-    def _resolve_client_config() -> HuoshanOpenAPIConfig:
-        return HuoshanOpenAPIConfig(
-            access_key=settings.BYTES_OPENAPI_ACCESS_KEY.strip(),
-            secret_key=settings.BYTES_OPENAPI_SECRET_KEY.strip(),
-            host=settings.BYTES_OPENAPI_HOST.strip(),
-            region=settings.BYTES_OPENAPI_REGION.strip(),
-            service=settings.BYTES_OPENAPI_SERVICE.strip(),
-            version=settings.BYTES_OPENAPI_VERSION.strip(),
-            timeout=settings.BYTES_OPENAPI_TIMEOUT_SECONDS,
-        )
+        async def _process_line(_line: HuoshanToyStoryScriptLine) -> None:
+            toy = toy_map.get(_line.toy_id)
+            if toy is None:
+                raise errors.GatewayError(msg=f'缺少玩偶信息，toy_id={_line.toy_id}')
+            request_id = await tts_cache.create_new_request()
+            lines.append(_line.model_copy(update={'tts_token': request_id}, deep=True))
 
-    @classmethod
-    def _create_openapi_client(cls) -> HuoshanOpenAPIClient:
-        return HuoshanOpenAPIClient(cls._resolve_client_config())
+        try:
+            messages = build_script_messages(scene=result.scene, toys=result.toys, text=result.text)
+            async for chunk in doubao_provider.stream_chat(
+                    messages,
+                    model_name=result.model,
+                    reasoning_effort='minimal',
+                    temperature=0.8,
+            ):
+                buffer += chunk
+                raw_lines, buffer = self._split_toy_story_script_buffer(buffer)
+                parsed_lines = self._parse_toy_story_script_lines(raw_lines, toy_ids=allowed_toy_ids)
+                if not parsed_lines:
+                    continue
+                for parsed_line in parsed_lines:
+                    await _process_line(parsed_line)
+                result = result.model_copy(update={'lines': list(lines)}, deep=True)
+                await self._save_toy_story_script_task_result(result)
 
-    @classmethod
-    def _resolve_story_client_config(
-            cls,
-            speaker: str | None = None,
-            *,
-            resource_id: str | None = None,
-    ) -> HuoshanLongTextTTSConfig:
-        project = get_voice_project_for_speaker(speaker)
-        voice_profile = get_voice_profile(speaker)
-        resolved_resource_id = (
-                cls._normalize_text(resource_id)
-                or cls._normalize_text(voice_profile.resource_id if voice_profile else None)
-                or CLONE_VOICE_RESOURCE_ID_V2
-        )
-        query_resource_id = HuoshanLongTextTTSClient.infer_query_resource_id(resolved_resource_id)
-        return HuoshanLongTextTTSConfig(
-            app_id=project.app_id,
-            access_key=project.access_token,
-            resource_id=resolved_resource_id,
-            query_resource_id=query_resource_id,
-            timeout=STORY_TTS_REQUEST_TIMEOUT_SECONDS,
-        )
+            trailing_line = self._parse_toy_story_script_line(buffer, toy_ids=allowed_toy_ids)
+            if trailing_line is not None:
+                await _process_line(trailing_line)
+                result = result.model_copy(update={'lines': list(lines)}, deep=True)
+                await self._save_toy_story_script_task_result(result)
 
-    @classmethod
-    def _create_story_client(
-            cls,
-            speaker: str | None = None,
-            *,
-            resource_id: str | None = None,
-    ) -> HuoshanLongTextTTSClient:
-        return HuoshanLongTextTTSClient(cls._resolve_story_client_config(speaker, resource_id=resource_id))
-
-    @classmethod
-    def _resolve_story_voice(
-            cls,
-            *,
-            speaker: str,
-            voice_status: HuoshanVoiceStatus | None = None,
-    ) -> tuple[VoiceProfile, HuoshanVoiceStatus | None]:
-        public_voice = get_public_voice(speaker)
-        if public_voice is not None:
-            return public_voice, None
-        if voice_status is None:
-            raise errors.NotFoundError(msg='克隆声音不存在')
-        profile = get_voice_profile(voice_status.speaker_id or speaker)
-        if profile is None:
-            profile = VoiceProfile(
-                id=cls._normalize_text(voice_status.speaker_id or speaker),
-                name=cls._normalize_text(voice_status.speaker_alias),
+            if not lines:
+                raise errors.GatewayError(msg='故事剧本生成未返回有效台词')
+            # 扣费成功后才可对外标记完成；失败时仍保留已生成的台词。
+            await self._record_completed_toy_story_usage(result)
+            result = result.model_copy(update={
+                'is_completed': True,
+                'task_status': STORY_TASK_STATUS_COMPLETED,
+                'error_message': None,
+            }, deep=True)
+            await self._save_toy_story_script_task_result(result)
+            asyncio.create_task(
+                self._save_toy_story_script(task_id=task_id),
+                name=f'huoshan-story-script-save-{task_id}',
             )
-        return profile, voice_status
+            log.info(
+                f'火山玩偶场景对话生成完成：task_id={task_id}，scene={result.scene}，toy_ids={result.toy_ids}，'
+                f'text={result.text!r}'
+            )
+            return result
+        except asyncio.CancelledError:
+            log.warning(f'火山玩偶故事剧本生成任务已取消：task_id={task_id}')
+            result = result.model_copy(update={
+                'is_completed': False,
+                'task_status': STORY_TASK_STATUS_FAILED,
+                'error_message': '任务已取消',
+            }, deep=True)
+            await self._save_toy_story_script_task_result(result)
+            raise
+        except Exception as exc:
+            log.opt(exception=True).error('玩偶故事剧本生成失败，task_id={}', task_id)
+            result = result.model_copy(update={
+                'is_completed': False,
+                'task_status': STORY_TASK_STATUS_FAILED,
+                'error_message': getattr(exc, 'msg', None) or str(exc),
+            }, deep=True)
+            await self._save_toy_story_script_task_result(result)
+            return result
 
-    @classmethod
-    def _resolve_story_resource_id(cls, voice: VoiceProfile) -> str:
-        return cls._normalize_text(voice.resource_id) or CLONE_VOICE_RESOURCE_ID_V2
-
-    @classmethod
-    def _resolve_clone_voice_resource_id(cls, status: HuoshanVoiceStatus) -> str:
-        for detail in status.model_type_details:
-            resource_id = cls._normalize_text(detail.resource_id)
-            if resource_id:
-                return resource_id
-        return CLONE_VOICE_RESOURCE_ID_V2
-
-    # 故事提示词与剧本文本解析
-
-    @classmethod
-    def _build_toy_story_script_prompt(
-            cls,
+    async def _save_toy_story_script(
+            self,
             *,
-            toys: list[HuoshanToyStoryToyInfo],
-            text: str,
-            c_toy_id: int | None,
-    ) -> str:
-        """ 玩偶 AI-创作 """
-        toy_payload = json.dumps([
-            {
-                'toy_id': toy.toy_id,
-                'name': toy.name,
-                'summary': cls._trim_toy_story_prompt_text(toy.summary, limit=120),
-                'character_hint': cls._trim_toy_story_prompt_text(toy.system_prompt, limit=180),
-            }
-            for toy in toys
-        ], ensure_ascii=False)
-        center_prompt = (
-            f'本次指定的 C 位玩偶是 [{c_toy_id}]，请优先让该玩偶承担开场引入、关键推进、情绪转折、结尾收束中的核心部分，但不要让其他玩偶完全边缘化，也不要让 C 位玩偶长期独白。'
-            if c_toy_id is not None
-            else '本次未指定 C 位玩偶，请按正常群像互动创作；如果用户要求无 C 位或均衡分配，请优先满足。'
-        )
-        return (
-            f'可用玩偶如下：\n{toy_payload}\n\n'
-            f'{center_prompt}\n\n'
-            f'用户要求如下：\n{text}\n\n'
-            '请基于以上玩偶设定和用户要求，创作一个完整的小故事对话。'
-            '要求如下：'
-            '1. 只允许使用提供的 toy_id。'
-            '2. 只参考提供的 summary 和 character_hint 创作，不要照抄原文，不要把设定说明直接说出来。'
-            '3. 每行只写一条玩偶台词，且必须严格使用格式：[toy_id]台词内容。'
-            '4. 如果用户明确要求行数范围，必须优先满足；否则默认控制在 20 到 30 条 content 之间。'
-            '5. 如果指定了 C 位玩偶，请让该玩偶承担更多关键推进和收束台词，但整体互动仍要自然。'
-            '6. 如果要求无C位或玩偶均衡，请尽量平均分配普通玩偶的台词；如果存在旁白，旁白单独统计，不参与普通玩偶的均衡分配。'
-            '7. 不要输出标题、旁白说明、序号、Markdown 或任何额外内容。'
-            '输出示例：\n'
-            '[1]今天的风好轻呀，我们一起去看看山那边发生了什么吧。'
-        )
-
-    @classmethod
-    def _trim_toy_story_prompt_text(cls, value: object, *, limit: int) -> str:
-        normalized = cls._normalize_text(value)
-        if len(normalized) <= limit:
-            return normalized
-        return f'{normalized[:limit].rstrip()}...'
-
-    @classmethod
-    def _sanitize_toy_story_script_text(cls, text: object) -> str:
-        normalized = str(text or '').strip()
-        if not normalized:
-            return ''
-
-        normalized = cls.TOY_STORY_SCRIPT_TEXT_PREFIX_RE.sub('', normalized).strip()
-        if len(normalized) >= 2:
-            if normalized[0] in cls.TOY_STORY_SCRIPT_QUOTE_CHARS and normalized[-1] in cls.TOY_STORY_SCRIPT_QUOTE_CHARS:
-                normalized = normalized[1:-1].strip()
-        return normalized
+            task_id: str,
+    ) -> None:
+        """先完成音频构建和上传，再使用短事务保存平台剧本。"""
+        try:
+            result = await self.get_toy_story_script(task_id)
+            content, play_url = await script_audio_builder.build(result)
+            async with async_db_session.begin() as db:
+                script = await script_service.create_script(db=db, obj=CreateScriptParam(
+                    album_id=None, title=result.text[:256], summary=result.text, cover_url=None,
+                    author='AI', resource_type=ScriptResourceType.NORMAL, content_types=[1],
+                    content=content, play_url=play_url, duration=script_audio_builder.get_content_duration(content),
+                    baby_id=result.baby_id, status=0, remark=result.text,
+                ))
+                script_id = script.id
+            log.info('玩偶故事剧本已保存，task_id={}，script_id={}', task_id, script_id)
+        except Exception:
+            log.opt(exception=True).error('玩偶故事剧本保存失败，task_id={}', task_id)
 
     @staticmethod
-    def _split_toy_story_script_buffer(buffer: str) -> tuple[list[str], str]:
+    async def _record_completed_toy_story_usage(result: HuoshanToyStoryScriptResult) -> None:
+        if result.device_did is None:
+            return
+
+        if result.billing_user_id is None:
+            raise errors.RequestError(msg='故事任务缺少提交时的额度账户')
+        async with async_db_session.begin() as db:
+            await quota_service.settle_story(db, result.billing_user_id, result.device_did, result.task_id, {
+                'asr_seconds': 0,
+                'asr_characters': len(result.text),
+                'tts_characters': sum(len(line.text) for line in result.lines),
+            })
+
+    @classmethod
+    def _split_toy_story_script_buffer(cls, buffer: str) -> tuple[list[str], str]:
+        """提取流中完整的台词行，保留尚未结束的尾部，兼容无换行的角色切换。"""
         normalized = str(buffer or '').replace('\r\n', '\n').replace('\r', '\n')
         if not normalized:
             return [], ''
@@ -412,7 +449,7 @@ class HuoshanVoiceService:
         cursor = 0
 
         while True:
-            current_match = HuoshanVoiceService.TOY_STORY_SCRIPT_MARKER_RE.search(normalized, cursor)
+            current_match = cls.TOY_STORY_SCRIPT_MARKER_RE.search(normalized, cursor)
             if current_match is None:
                 return complete_lines, normalized[cursor:]
 
@@ -421,7 +458,7 @@ class HuoshanVoiceService:
             if prefix.strip():
                 raise errors.GatewayError(msg=f'故事剧本生成返回的内容无效：{prefix.strip()}')
 
-            next_match = HuoshanVoiceService.TOY_STORY_SCRIPT_MARKER_RE.search(normalized, start + 1)
+            next_match = cls.TOY_STORY_SCRIPT_MARKER_RE.search(normalized, start + 1)
             next_marker_pos = next_match.start() if next_match is not None else -1
             newline_pos = normalized.find('\n', start)
 
@@ -436,6 +473,20 @@ class HuoshanVoiceService:
                 cursor = newline_pos + 1
             else:
                 cursor = end
+
+    @classmethod
+    def _parse_toy_story_script_lines(
+            cls,
+            lines: list[str],
+            *,
+            toy_ids: set[int],
+    ) -> list[HuoshanToyStoryScriptLine]:
+        parsed_lines: list[HuoshanToyStoryScriptLine] = []
+        for line in lines:
+            parsed_line = cls._parse_toy_story_script_line(line, toy_ids=toy_ids, allow_empty_text=True)
+            if parsed_line is not None:
+                parsed_lines.append(parsed_line)
+        return parsed_lines
 
     @classmethod
     def _parse_toy_story_script_line(
@@ -466,251 +517,93 @@ class HuoshanVoiceService:
         return HuoshanToyStoryScriptLine(toy_id=toy_id, text=text)
 
     @classmethod
-    def _parse_toy_story_script_lines(
-            cls,
-            lines: list[str],
-            *,
-            toy_ids: set[int],
-    ) -> list[HuoshanToyStoryScriptLine]:
-        parsed_lines: list[HuoshanToyStoryScriptLine] = []
-        for line in lines:
-            parsed_line = cls._parse_toy_story_script_line(line, toy_ids=toy_ids, allow_empty_text=True)
-            if parsed_line is not None:
-                parsed_lines.append(parsed_line)
-        return parsed_lines
+    def _sanitize_toy_story_script_text(cls, text: object) -> str:
+        normalized = str(text or '').strip()
+        if not normalized:
+            return ''
 
-    @classmethod
-    def _normalize_toy_story_script_lines(
-            cls,
-            lines: list[HuoshanToyStoryScriptLine],
-            *,
-            toy_ids: set[int],
-    ) -> list[HuoshanToyStoryScriptLine]:
-        if not lines:
-            return []
-
-        raw_content = '\n'.join(f'[{line.toy_id}]{line.text}' for line in lines)
-        raw_lines, buffer = cls._split_toy_story_script_buffer(f'{raw_content}\n')
-        normalized_lines = cls._parse_toy_story_script_lines(raw_lines, toy_ids=toy_ids)
-
-        trailing_line = cls._parse_toy_story_script_line(buffer, toy_ids=toy_ids, allow_empty_text=True)
-        if trailing_line is not None:
-            normalized_lines.append(trailing_line)
-
-        result_lines: list[HuoshanToyStoryScriptLine] = []
-        for index, normalized_line in enumerate(normalized_lines):
-            current_line = lines[index] if index < len(lines) else None
-            if current_line is not None and current_line.toy_id == normalized_line.toy_id:
-                normalized_line = normalized_line.model_copy(update={
-                    'tts_token': current_line.tts_token,
-                    'tts_status': current_line.tts_status,
-                }, deep=True)
-            result_lines.append(normalized_line)
-
-        return result_lines
-
-    @classmethod
-    def _normalize_toy_story_script_result(
-            cls,
-            result: HuoshanToyStoryScriptResult,
-    ) -> HuoshanToyStoryScriptResult:
-        normalized_lines = cls._normalize_toy_story_script_lines(list(result.lines), toy_ids=set(result.toy_ids))
-        return result.model_copy(update={'lines': normalized_lines}, deep=True)
-
-    # 错误处理与故事合成参数
-
-    @staticmethod
-    def _build_error_data(exc: HuoshanAPIError) -> dict[str, object]:
-        return {
-            'status_code': exc.status_code,
-            'code': exc.code,
-            'request_id': exc.request_id,
-            'payload': exc.payload,
-        }
-
-    @classmethod
-    def _raise_api_error(cls, exc: HuoshanAPIError) -> None:
-        data = cls._build_error_data(exc)
-        status_code = exc.status_code
-        log.error(f'火山接口调用失败：{exc}；data={data}')
-
-        if status_code == 404:
-            raise errors.NotFoundError(msg=exc.message, data=data) from exc
-        if status_code == 409:
-            raise errors.ConflictError(msg=exc.message, data=data) from exc
-        if 400 <= status_code < 500:
-            raise errors.RequestError(code=status_code, msg=exc.message, data=data) from exc
-        raise errors.GatewayError(msg=exc.message, data=data) from exc
-
-    # Redis 任务缓存
-
-    @staticmethod
-    def _build_story_payload(obj: HuoshanStorySynthesisParam, *, uid: str) -> dict[str, object]:
-        return {
-            'user': {'uid': uid},
-            'unique_id': uuid.uuid4().hex,
-            'namespace': 'BidirectionalTTS',
-            'req_params': {
-                'text': str(obj.story_content).replace('\r\n', ' ').replace('\n', ' ').replace('\r', ' '),
-                'speaker': obj.speaker,
-                'audio_params': {
-                    **STORY_AUDIO_PARAMS,
-                    'speech_rate': int(obj.speech_rate),
-                    'loudness_rate': int(obj.loudness_rate),
-                },
-            },
-        }
-
-    @staticmethod
-    def _build_story_oss_key(*, task_id: str) -> str:
-        date_path = timezone.now().strftime('%Y%m%d')
-        return f'cloud/huoshan/{date_path}/icl-{task_id}.{STORY_AUDIO_FORMAT}'
-
-    @staticmethod
-    async def _get_bgm_song(db: AsyncSession, bgm_song_id: int) -> Song:
-        song = await song_service.get_song(db=db, pk=bgm_song_id)
-        if not song.play_url:
-            raise errors.RequestError(msg='背景音乐播放地址为空')
-        return song
-
-    @classmethod
-    def _story_synthesis_task_key(cls, task_id: str) -> str:
-        return f'{cls.STORY_SYNTHESIS_TASK_CACHE_PREFIX}:{task_id}'
-
-    @classmethod
-    def _toy_story_script_task_key(cls, task_id: str) -> str:
-        return f'{cls.STORY_SCRIPT_TASK_CACHE_PREFIX}:{task_id}'
-
-    @staticmethod
-    def _story_task_ttl_seconds() -> int:
-        return STORY_SYNTHESIS_TIMEOUT_SECONDS
-
-    @classmethod
-    async def _save_story_synthesis_task_result(cls, result: HuoshanStorySynthesisResult) -> None:
-        try:
-            await redis_client.set(
-                cls._story_synthesis_task_key(result.task_id),
-                result.model_dump_json(),
-                ex=cls._story_task_ttl_seconds(),
-            )
-        except Exception as exc:
-            raise errors.GatewayError(msg='火山故事任务结果保存失败') from exc
-
-    @classmethod
-    async def _get_story_synthesis_task_result(cls, task_id: str) -> HuoshanStorySynthesisResult:
-        try:
-            payload_raw = await redis_client.get(cls._story_synthesis_task_key(task_id))
-        except Exception as exc:
-            raise errors.GatewayError(msg='火山故事任务结果读取失败') from exc
-        if not payload_raw:
-            raise errors.NotFoundError(msg=f'火山故事任务不存在，task_id={task_id}')
-        return HuoshanStorySynthesisResult.model_validate_json(payload_raw)
+        normalized = cls.TOY_STORY_SCRIPT_TEXT_PREFIX_RE.sub('', normalized).strip()
+        if len(normalized) >= 2:
+            if normalized[0] in cls.TOY_STORY_SCRIPT_QUOTE_CHARS and normalized[-1] in cls.TOY_STORY_SCRIPT_QUOTE_CHARS:
+                normalized = normalized[1:-1].strip()
+        return normalized
 
     @classmethod
     async def _save_toy_story_script_task_result(cls, result: HuoshanToyStoryScriptResult) -> None:
-        normalized_result = cls._normalize_toy_story_script_result(result)
+        """原样保存已解析的台词及 TTS 标识，内部计费字段只写缓存、不返回接口。"""
         try:
-            payload = normalized_result.model_dump()
-            payload['device_did'] = normalized_result.device_did
-            payload['billing_user_id'] = normalized_result.billing_user_id
+            payload = result.model_dump()
+            payload['device_did'] = result.device_did
+            payload['billing_user_id'] = result.billing_user_id
             await redis_client.set(
-                cls._toy_story_script_task_key(normalized_result.task_id),
+                f'{cls.STORY_SCRIPT_TASK_CACHE_PREFIX}:{result.task_id}',
                 json.dumps(payload, ensure_ascii=False, separators=(',', ':')),
-                ex=cls._story_task_ttl_seconds(),
+                ex=STORY_TASK_TTL_SECONDS,
             )
         except Exception as exc:
             raise errors.GatewayError(msg='火山玩偶故事剧本任务结果保存失败') from exc
 
-    @staticmethod
-    async def _record_completed_toy_story_usage(result: HuoshanToyStoryScriptResult) -> None:
-        if result.device_did is None:
-            return
-
-        if result.billing_user_id is None:
-            raise errors.RequestError(msg='故事任务缺少提交时的额度账户')
-        async with async_db_session.begin() as db:
-            await quota_service.settle_story(db, result.billing_user_id, result.device_did, result.task_id, {
-                'asr_seconds': 0,
-                'asr_characters': len(result.text),
-                'tts_characters': sum(len(line.text) for line in result.lines),
-            })
-
-    @classmethod
-    async def get_toy_story_script(cls, task_id: str) -> HuoshanToyStoryScriptResult:
+    async def _process_story_synthesis(
+            self, task_id: str, obj: HuoshanStorySynthesisParam,
+    ) -> HuoshanStorySynthesisResult:
+        """使用 TTS V3 获取完整音频，完成混音和上传后保存最终结果。"""
+        result = await self.get_story_synthesis(task_id=task_id)
         try:
-            payload_raw = await redis_client.get(cls._toy_story_script_task_key(task_id))
+            audio = await tts_v3_service.synthesize(HuoshanStreamTTSParam(
+                text=obj.story_content, speaker=obj.speaker,
+                speech_rate=obj.speech_rate, loudness_rate=obj.loudness_rate,
+            ))
+            result = await self._finalize_story_synthesis(current_result=result, speech_audio=audio)
+        except asyncio.CancelledError:
+            result = result.model_copy(update={
+                'is_completed': False,
+                'task_status': STORY_TASK_STATUS_FAILED,
+                'error_message': '任务已取消',
+            }, deep=True)
+            await self._save_story_synthesis_task_result(result)
+            raise
         except Exception as exc:
-            raise errors.GatewayError(msg='火山玩偶故事剧本任务结果读取失败') from exc
+            log.opt(exception=True).error('故事合成处理失败，task_id={}', task_id)
+            result = result.model_copy(update={
+                'is_completed': False,
+                'task_status': STORY_TASK_STATUS_FAILED,
+                'error_message': getattr(exc, 'msg', None) or str(exc),
+            }, deep=True)
+        await self._save_story_synthesis_task_result(result)
+        return result
 
-        if not payload_raw:
-            raise errors.NotFoundError(msg=f'火山玩偶故事剧本任务不存在，task_id={task_id}')
+    async def _finalize_story_synthesis(
+            self,
+            *,
+            current_result: HuoshanStorySynthesisResult,
+            speech_audio: bytes,
+    ) -> HuoshanStorySynthesisResult:
+        """上传前按需混入背景音乐，上传成功后才标记任务完成。"""
+        task_id = current_result.task_id
+        if not speech_audio:
+            raise errors.GatewayError(msg='故事合成未返回音频数据')
+        output_audio = speech_audio
+        if current_result.bgm is not None:
+            output_audio = await self._mix_story_audio(
+                speech_audio=speech_audio,
+                bgm_play_url=current_result.bgm.play_url,
+                bgm_volume=current_result.bgm_volume,
+            )
+        date_path = timezone.now().strftime('%Y%m%d')
+        oss_key = f'cloud/huoshan/{date_path}/icl-{task_id}.{STORY_AUDIO_FORMAT}'
+        download_url = await oss_client.upload_bytes(key=oss_key, data=output_audio)
+        if not download_url:
+            raise errors.GatewayError(msg='故事音频上传 OSS 失败', data={'task_id': task_id, 'oss_key': oss_key})
+        return current_result.model_copy(update={
+            'task_status': STORY_TASK_STATUS_COMPLETED,
+            'is_completed': True,
+            'oss_key': oss_key,
+            'download_url': download_url,
+            'error_message': None,
+        }, deep=True)
 
-        try:
-            result = HuoshanToyStoryScriptResult.model_validate_json(payload_raw)
-        except ValidationError:
-            payload = json.loads(payload_raw)
-            if not isinstance(payload, dict) or 'result' not in payload:
-                raise
-
-            result_payload = payload.get('result') or {}
-            if isinstance(result_payload, dict) and payload.get('baby_id') is not None:
-                result_payload = {**result_payload, 'baby_id': payload.get('baby_id')}
-            result = HuoshanToyStoryScriptResult.model_validate(result_payload)
-
-        return cls._normalize_toy_story_script_result(result)
-
-    # 异步任务调度
-
-    def _start_story_synthesis_processing(self, task_id: str) -> None:
-        current_task = self._story_synthesis_tasks.get(task_id)
-        if current_task is not None and not current_task.done():
-            return
-        task = asyncio.create_task(
-            self._process_story_synthesis(task_id),
-            name=f'huoshan-story-synthesis-{task_id}',
-        )
-        self._story_synthesis_tasks[task_id] = task
-
-        def _cleanup(done_task: asyncio.Task[HuoshanStorySynthesisResult]) -> None:
-            if self._story_synthesis_tasks.get(task_id) is done_task:
-                self._story_synthesis_tasks.pop(task_id, None)
-
-        task.add_done_callback(_cleanup)
-
-    def _start_toy_story_script_processing(self, task_id: str) -> None:
-        current_task = self._toy_story_script_tasks.get(task_id)
-        if current_task is not None and not current_task.done():
-            return
-
-        task = asyncio.create_task(
-            self._process_toy_story_script(task_id),
-            name=f'huoshan-story-script-{task_id}',
-        )
-        self._toy_story_script_tasks[task_id] = task
-
-        def _cleanup(done_task: asyncio.Task[HuoshanToyStoryScriptResult]) -> None:
-            if self._toy_story_script_tasks.get(task_id) is done_task:
-                self._toy_story_script_tasks.pop(task_id, None)
-
-        task.add_done_callback(_cleanup)
-
-    # 声音状态与音频处理
-
-    async def _get_voice_status(self, *, speaker: str) -> HuoshanVoiceStatus:
-        project_name = get_voice_project_for_speaker(speaker).name
-        result = await self._list_clone_voice_status_page(
-            HuoshanVoiceListParam(project_name=project_name, speaker_ids=[speaker], state=None, page_size=10)
-        )
-        for status in result.statuses:
-            if status.speaker_id == speaker:
-                if status.state not in ('Success', 'Active'):
-                    raise errors.RequestError(msg=f'克隆声音当前不可用，状态={status.state}')
-                return self._attach_voice_alias(status)
-        raise errors.NotFoundError(msg='克隆声音不存在')
-
-    @classmethod
+    @staticmethod
     async def _mix_story_audio(
-            cls,
             *,
             speech_audio: bytes,
             bgm_play_url: str,
@@ -729,407 +622,79 @@ class HuoshanVoiceService:
             )
             return output_path.read_bytes()
 
-    async def _list_clone_voice_status_page(self, obj: HuoshanVoiceListParam) -> HuoshanVoiceListResult:
-        if obj.speaker_id and (not obj.project_name or obj.project_name == 'default'):
-            obj = obj.model_copy(update={'project_name': get_voice_project_for_speaker(obj.speaker_id).name}, deep=True)
-
-        client = self._create_openapi_client()
-        payload = obj.model_dump(exclude_none=True)
-
+    @classmethod
+    async def _save_story_synthesis_task_result(cls, result: HuoshanStorySynthesisResult) -> None:
+        """保存任务快照，API 查询不再请求上游任务状态。"""
         try:
-            data = await client.batch_list_mega_tts_train_status(payload)
-        except HuoshanOpenAPIError as exc:
-            self._raise_api_error(exc)
-            raise
-        finally:
-            await client.close()
-
-        return HuoshanVoiceListResult.model_validate(data.get('result') or {})
-
-    async def list_clone_voice_statuses(self, obj: HuoshanVoiceListParam) -> list[HuoshanVoiceStatus]:
-        query = obj.model_copy(deep=True)
-        if query.page_size is None:
-            query.page_size = 100
-        if query.page_number is None:
-            query.page_number = 1
-        if query.state is None:
-            query.state = 'Success'
-
-        result = await self._list_clone_voice_status_page(query)
-        return [self._attach_voice_alias(status) for status in result.statuses]
-
-    # 玩偶故事剧本生成
-    async def _process_toy_story_script(
-            self,
-            task_id: str,
-    ) -> HuoshanToyStoryScriptResult:
-        result = await self.get_toy_story_script(task_id)
-        allowed_toy_ids = set(result.toy_ids)
-        toy_map = {toy.toy_id: toy for toy in result.toys}
-        buffer = ''
-        lines = list(result.lines)
-
-        async def _process_line(_line: HuoshanToyStoryScriptLine) -> None:
-            toy = toy_map.get(_line.toy_id)
-            if toy is None:
-                raise errors.GatewayError(msg=f'缺少玩偶信息，toy_id={_line.toy_id}')
-            request_id = await tts_cache.create_new_request()
-            lines.append(_line.model_copy(update={'tts_token': request_id}, deep=True))
-
-        try:
-            messages = [
-                {'role': 'system', 'content': self.TOY_STORY_SCRIPT_SYSTEM_PROMPT},
-                {'role': 'user', 'content': self._build_toy_story_script_prompt(
-                    toys=list(result.toys), text=result.text, c_toy_id=result.c_toy_id,
-                )},
-            ]
-            async for chunk in doubao_provider.stream_chat(
-                    messages,
-                    model_name=result.model,
-                    reasoning_effort='minimal',
-                    temperature=0.8,
-            ):
-                buffer += chunk
-                raw_lines, buffer = self._split_toy_story_script_buffer(buffer)
-                parsed_lines = self._parse_toy_story_script_lines(raw_lines, toy_ids=allowed_toy_ids)
-                if not parsed_lines:
-                    continue
-                for parsed_line in parsed_lines:
-                    await _process_line(parsed_line)
-                result = result.model_copy(update={'lines': list(lines)}, deep=True)
-                await self._save_toy_story_script_task_result(result)
-
-            trailing_line = self._parse_toy_story_script_line(buffer, toy_ids=allowed_toy_ids)
-            if trailing_line is not None:
-                await _process_line(trailing_line)
-                result = result.model_copy(update={'lines': list(lines)}, deep=True)
-                await self._save_toy_story_script_task_result(result)
-
-            result = result.model_copy(update={
-                'is_completed': True,
-                'task_status': STORY_TASK_STATUS_COMPLETED,
-                'error_message': None,
-            }, deep=True)
-            await self._record_completed_toy_story_usage(result)
-            await self._save_toy_story_script_task_result(result)
-            asyncio.create_task(
-                self._save_toy_story_script(task_id=task_id),
-                name=f'huoshan-story-script-save-{task_id}',
+            await redis_client.set(
+                f'{cls.STORY_SYNTHESIS_TASK_CACHE_PREFIX}:{result.task_id}',
+                result.model_dump_json(),
+                ex=STORY_TASK_TTL_SECONDS,
             )
-            log.info(
-                f'火山玩偶故事剧本生成完成：task_id={task_id}，toy_ids={result.toy_ids}，'
-                f'text={result.text!r}'
-            )
-            return result
-        except asyncio.CancelledError:
-            log.warning(f'火山玩偶故事剧本生成任务已取消：task_id={task_id}')
-            result = result.model_copy(update={
-                'task_status': STORY_TASK_STATUS_FAILED,
-                'error_message': '任务已取消',
-            }, deep=True)
-            await self._save_toy_story_script_task_result(result)
-            raise
         except Exception as exc:
-            log.error(f'火山玩偶故事剧本生成失败：task_id={task_id}，error={exc!r}')
-            result = result.model_copy(update={
-                'task_status': STORY_TASK_STATUS_FAILED,
-                'error_message': getattr(exc, 'msg', None) or str(exc),
-            }, deep=True)
-            await self._save_toy_story_script_task_result(result)
-            return result
+            raise errors.GatewayError(msg='火山故事任务结果保存失败') from exc
 
-    async def submit_toy_story_script(
-            self,
-            *,
-            db: AsyncSession,
-            obj: HuoshanToyStoryScriptParam,
-            device_did: str | None = None,
-    ) -> HuoshanToyStoryScriptResult:
-        baby_id = None
-        billing_user_id = None
-        if device_did is not None:
-            billing_user_id = await quota_service.story_billing_user(db, device_did)
-            baby = await baby_service.get_by_device_did(db=db, did=device_did)
-            if baby is None:
-                raise errors.RequestError(msg='当前设备未绑定宝宝')
-            baby_id = int(baby.id)
-
-        toys = await toy_service.get_toys_by_ids(db=db, toy_ids=obj.toy_ids)
-        toy_infos: list[HuoshanToyStoryToyInfo] = []  # TODO: 旁白
-        invalid_toys: list[str] = []
-        for toy in toys:
-            speaker = str(toy.voice_id or '').strip()
-            if not speaker:
-                invalid_toys.append(f'{int(toy.id)}:{str(toy.name or "").strip() or "未命名"}')
-                continue
-            toy_infos.append(
-                HuoshanToyStoryToyInfo(
-                    toy_id=int(toy.id),
-                    name=str(toy.name or '').strip(),
-                    summary=str(toy.summary or '').strip(),
-                    system_prompt=str(toy.system_prompt or '').strip(),
-                    speaker=speaker,
-                    resource_id=str(toy.resource_id or '').strip() or None,
-                    voice_name=str(toy.voice_name or get_voice_name(speaker) or '').strip(),
-                    speech_rate=toy.speech_rate,
-                    loudness_rate=toy.loudness_rate,
-                )
-            )
-
-        if invalid_toys:
-            raise errors.RequestError(msg=f'玩偶必须配置 voice_id 才能播放故事：{", ".join(invalid_toys)}')
-
-        task_result = HuoshanToyStoryScriptResult(
-            task_id=uuid.uuid4().hex,
-            toy_ids=list(obj.toy_ids),
-            text=obj.text,
-            c_toy_id=obj.c_toy_id,
-            model=DEFAULT_DOUBAO_LITE_MODEL,
-            toys=toy_infos,
-            lines=[],
-            baby_id=baby_id,
-            device_did=device_did,
-            billing_user_id=billing_user_id,
-            is_completed=False,
-            task_status=STORY_TASK_STATUS_PROCESSING,
-            error_message=None,
-        )
-        await self._save_toy_story_script_task_result(task_result)
-        self._start_toy_story_script_processing(task_result.task_id)
-        log.info(
-            f'火山引擎玩偶故事剧本生成任务已提交：task_id={task_result.task_id}, '
-            f'toy_ids={task_result.toy_ids}, text={task_result.text!r}, baby_id={baby_id}'
-        )
-        return task_result
-
-    async def submit_tts_task(self, *, task_id: str, token: str) -> None:
-        result = await self.get_toy_story_script(task_id=task_id)
-        toy_map = {toy.toy_id: toy for toy in result.toys}
-        for index, line in enumerate(result.lines):
-            request_id = str(line.tts_token or '').strip()
-            if not request_id:
-                raise errors.GatewayError(
-                    msg=f'玩偶故事剧本台词缺少 tts_token，task_id={result.task_id}，toy_id={line.toy_id}'
-                )
-            if request_id != token:
-                continue
-
-            toy = toy_map.get(line.toy_id)
-            if toy is None:
-                raise errors.GatewayError(msg=f'缺少玩偶信息，toy_id={line.toy_id}')
-
-            if line.tts_status:
-                return
-
-            updated_lines = list(result.lines)
-            updated_lines[index] = line.model_copy(update={'tts_status': True}, deep=True)
-            result = result.model_copy(update={'lines': updated_lines}, deep=True)
-            await self._save_toy_story_script_task_result(result)
-
-            obj = HuoshanStreamTTSParam(
-                text=line.text,
-                speaker=toy.speaker,
-                resource_id=toy.resource_id,
-                speech_rate=toy.speech_rate or 0,
-                loudness_rate=toy.loudness_rate or 0,
-            )
-            await tts_stream_v2_service.query(obj=obj, request_id=request_id)
-
-    # 玩偶剧本音频与平台剧本保存
-
-    async def _build_toy_story_script_content(
-            self,
-            result: HuoshanToyStoryScriptResult,
-    ) -> tuple[list[ScriptLine], str]:
-        return await script_audio_builder.build(result)
-
-    async def _save_toy_story_script(
-            self,
-            *,
-            task_id: str,
-    ) -> None:
-        result = await self.get_toy_story_script(task_id)
-
-        try:
-            async with async_db_session() as db:
-                try:
-                    content, play_url = await self._build_toy_story_script_content(result)
-                    script = await script_service.create_script(
-                        db=db,
-                        obj=CreateScriptParam(
-                            album_id=None,
-                            title=result.text[:256],
-                            summary=result.text,
-                            cover_url=None,
-                            author="AI",
-                            resource_type=ScriptResourceType.NORMAL,
-                            content_types=[1],
-                            content=content,
-                            play_url=play_url,
-                            duration=ScriptAudioBuilder.get_content_duration(content),
-                            baby_id=result.baby_id,
-                            status=0,
-                            remark=result.text,
-                        ),
-                    )
-                    await db.commit()
-                    log.info(f'火山引擎玩偶故事剧本已自动保存：task_id={task_id}, script_id={script.id}')
-                except Exception:
-                    with suppress(Exception):
-                        await db.rollback()
-                    raise
-        except Exception as exc:
-            log.error(f'火山引擎玩偶故事剧本自动保存失败：task_id={task_id}, error={exc!r}')
+    def _start_toy_story_script_processing(self, task_id: str) -> None:
+        current_task = self._toy_story_script_tasks.get(task_id)
+        if current_task is not None and not current_task.done():
             return
 
-    async def _finalize_story_synthesis(
-            self,
-            *,
-            current_result: HuoshanStorySynthesisResult,
-            client: HuoshanLongTextTTSClient,
-    ) -> HuoshanStorySynthesisResult:
-        task_id = current_result.task_id
-        source_audio_url = str(current_result.source_audio_url or '').strip()
-        if not source_audio_url:
-            raise errors.GatewayError(msg='火山故事合成成功但未返回音频地址', data={'task_id': task_id})
-
-        speech_audio = await client.download_file(url=source_audio_url)
-        output_audio = speech_audio
-        if current_result.bgm is not None:
-            output_audio = await self._mix_story_audio(
-                speech_audio=speech_audio,
-                bgm_play_url=current_result.bgm.play_url,
-                bgm_volume=current_result.bgm_volume,
-            )
-        oss_key = self._build_story_oss_key(task_id=task_id)
-        download_url = await oss_client.upload_bytes(key=oss_key, data=output_audio)
-        if not download_url:
-            raise errors.GatewayError(msg='故事音频上传 OSS 失败', data={'task_id': task_id, 'oss_key': oss_key})
-        return current_result.model_copy(update={
-            'task_status': STORY_TASK_STATUS_COMPLETED,
-            'is_completed': True,
-            'oss_key': oss_key,
-            'download_url': download_url,
-            'source_audio_url': source_audio_url,
-            'error_message': None,
-        }, deep=True)
-
-    async def _process_story_synthesis(self, task_id: str) -> HuoshanStorySynthesisResult:
-        result = await self._get_story_synthesis_task_result(task_id)
-        client = self._create_story_client(result.speaker, resource_id=result.resource_id)
-        deadline = monotonic() + STORY_SYNTHESIS_TIMEOUT_SECONDS
-        try:
-            while True:
-                query_response = await client.query(task_id=task_id)
-                query_data = dict(query_response.get('data') or {})
-                provider_status = int(query_data.get('task_status', 0))
-                status = STORY_TASK_STATUS_PROCESSING
-                if provider_status == 3:
-                    status = STORY_TASK_STATUS_FAILED
-                elif provider_status <= 0:
-                    status = STORY_TASK_STATUS_PENDING
-                result = result.model_copy(update={
-                    'task_status': status,
-                    'source_audio_url': str(query_data.get('audio_url') or '').strip() or None,
-                    'sentences': list(query_data.get('sentences') or []),
-                    'error_message': None,
-                }, deep=True)
-                await self._save_story_synthesis_task_result(result)
-                if provider_status == 2:
-                    result = await self._finalize_story_synthesis(current_result=result, client=client)
-                    await self._save_story_synthesis_task_result(result)
-                    return result
-                if provider_status == 3:
-                    result = result.model_copy(update={
-                        'task_status': STORY_TASK_STATUS_FAILED,
-                        'error_message': '火山故事合成任务失败',
-                    }, deep=True)
-                    await self._save_story_synthesis_task_result(result)
-                    return result
-                if monotonic() >= deadline:
-                    result = result.model_copy(update={
-                        'task_status': STORY_TASK_STATUS_FAILED,
-                        'error_message': f'火山故事合成任务超时，task_id={task_id}',
-                    }, deep=True)
-                    await self._save_story_synthesis_task_result(result)
-                    return result
-                await asyncio.sleep(STORY_SYNTHESIS_QUERY_INTERVAL_SECONDS)
-        except HuoshanTTSError as exc:
-            log.error(f'火山故事合成查询失败：task_id={task_id}，error={exc!r}')
-            result = result.model_copy(update={
-                'task_status': STORY_TASK_STATUS_FAILED,
-                'error_message': exc.message,
-            }, deep=True)
-            await self._save_story_synthesis_task_result(result)
-            return result
-        except Exception as exc:
-            log.error(f'火山故事合成处理失败：task_id={task_id}，error={exc!r}')
-            result = result.model_copy(update={
-                'task_status': STORY_TASK_STATUS_FAILED,
-                'error_message': str(exc),
-            }, deep=True)
-            await self._save_story_synthesis_task_result(result)
-            return result
-        finally:
-            await client.close()
-
-    async def synthesize_story(
-            self,
-            *,
-            db: AsyncSession,
-            obj: HuoshanStorySynthesisParam,
-    ) -> HuoshanStorySynthesisResult:
-        bgm_song = None
-        if obj.bgm_song_id is not None:
-            bgm_song = await self._get_bgm_song(db, obj.bgm_song_id)
-        public_voice = get_public_voice(obj.speaker)
-        voice_status = None if public_voice is not None else await self._get_voice_status(speaker=obj.speaker)
-        voice_profile, resolved_voice_status = self._resolve_story_voice(
-            speaker=obj.speaker,
-            voice_status=voice_status,
+        task = asyncio.create_task(
+            self._process_toy_story_script(task_id),
+            name=f'huoshan-story-script-{task_id}',
         )
-        resource_id = self._resolve_story_resource_id(voice_profile)
-        story_config = self._resolve_story_client_config(obj.speaker, resource_id=resource_id)
-        client = self._create_story_client(obj.speaker, resource_id=resource_id)
-        try:
-            submit_response = await client.submit(payload=self._build_story_payload(obj, uid=uuid.uuid4().hex))
-        except HuoshanTTSError as exc:
-            self._raise_api_error(exc)
-            raise
-        finally:
-            await client.close()
-        task_id = str((submit_response.get('data') or {}).get('task_id') or '').strip()
-        submit_request_id = str(submit_response.get('_request_id') or '').strip() or None
-        if not task_id:
-            raise errors.GatewayError(msg='火山故事合成未返回 task_id', data=submit_response)
-        result = HuoshanStorySynthesisResult(
-            task_id=task_id,
-            submit_request_id=submit_request_id,
-            speaker=voice_profile.id,
-            speaker_alias=(resolved_voice_status.speaker_alias or voice_profile.name)
-            if resolved_voice_status else voice_profile.name,
-            speaker_state=resolved_voice_status.state if resolved_voice_status else None,
-            resource_id=story_config.resource_id,
-            audio_format=STORY_AUDIO_FORMAT,
-            bgm=(HuoshanStoryBgmInfo(
-                song_id=bgm_song.id,
-                title=bgm_song.title,
-                play_url=str(bgm_song.play_url or '').strip(),
-                artist=bgm_song.artist,
-                duration=bgm_song.duration,
-            ) if bgm_song is not None else None),
-            bgm_volume=obj.bgm_volume if bgm_song is not None else 0,
-            speech_rate=obj.speech_rate,
-            loudness_rate=obj.loudness_rate,
-            is_completed=False,
-            task_status=STORY_TASK_STATUS_PROCESSING,
-        )
-        await self._save_story_synthesis_task_result(result)
-        self._start_story_synthesis_processing(task_id)
-        return result
+        self._toy_story_script_tasks[task_id] = task
 
-    async def get_story_synthesis(self, *, task_id: str) -> HuoshanStorySynthesisResult:
-        return await self._get_story_synthesis_task_result(task_id)
+        def _cleanup(done_task: asyncio.Task[HuoshanToyStoryScriptResult]) -> None:
+            if self._toy_story_script_tasks.get(task_id) is done_task:
+                self._toy_story_script_tasks.pop(task_id, None)
+            if not done_task.cancelled() and done_task.exception() is not None:
+                log.opt(exception=done_task.exception()).error('剧本生成后台任务异常，task_id={}', task_id)
+
+        task.add_done_callback(_cleanup)
+
+    def _start_story_synthesis_processing(self, task_id: str, obj: HuoshanStorySynthesisParam) -> None:
+        current_task = self._story_synthesis_tasks.get(task_id)
+        if current_task is not None and not current_task.done():
+            return
+        task = asyncio.create_task(
+            self._process_story_synthesis(task_id, obj),
+            name=f'huoshan-story-synthesis-{task_id}',
+        )
+        self._story_synthesis_tasks[task_id] = task
+
+        def _cleanup(done_task: asyncio.Task[HuoshanStorySynthesisResult]) -> None:
+            if self._story_synthesis_tasks.get(task_id) is done_task:
+                self._story_synthesis_tasks.pop(task_id, None)
+            if not done_task.cancelled() and done_task.exception() is not None:
+                log.opt(exception=done_task.exception()).error('故事合成后台任务异常，task_id={}', task_id)
+
+        task.add_done_callback(_cleanup)
+
+    @staticmethod
+    def _create_openapi_client() -> HuoshanOpenAPIClient:
+        return HuoshanOpenAPIClient(HuoshanOpenAPIConfig(
+            access_key=settings.BYTES_OPENAPI_ACCESS_KEY.strip(),
+            secret_key=settings.BYTES_OPENAPI_SECRET_KEY.strip(),
+            host=settings.BYTES_OPENAPI_HOST.strip(),
+            region=settings.BYTES_OPENAPI_REGION.strip(),
+            timeout=settings.BYTES_OPENAPI_TIMEOUT_SECONDS,
+        ))
+
+    @staticmethod
+    def _raise_api_error(exc: HuoshanOpenAPIError) -> NoReturn:
+        """将声音管理接口的错误转换为应用异常，保留上游请求标识。"""
+        data = {'status_code': exc.status_code, 'code': exc.code, 'request_id': exc.request_id, 'payload': exc.payload}
+        status_code = exc.status_code
+        log.error(f'火山接口调用失败：{exc}；data={data}')
+
+        if status_code == 404:
+            raise errors.NotFoundError(msg=exc.message, data=data) from exc
+        if status_code == 409:
+            raise errors.ConflictError(msg=exc.message, data=data) from exc
+        if 400 <= status_code < 500:
+            raise errors.RequestError(code=status_code, msg=exc.message, data=data) from exc
+        raise errors.GatewayError(msg=exc.message, data=data) from exc
 
 
 huoshan_voice_service = HuoshanVoiceService()

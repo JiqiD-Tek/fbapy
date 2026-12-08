@@ -24,7 +24,7 @@ class TTSV3Service:
     async def submit(
             self, obj: HuoshanStreamTTSParam, *, request_id: str | None = None,
     ) -> HuoshanStreamTTSResult:
-        """提交合成任务；未指定请求 ID 时创建新的音频缓存。"""
+        """提交合成；相同请求 ID 复用运行中的任务或已完成的缓存音频。"""
         speaker = obj.speaker.strip()
         if not speaker or not obj.text.strip():
             raise errors.RequestError(msg='说话人 ID 和语音合成文本不能为空')
@@ -39,24 +39,49 @@ class TTSV3Service:
             if not request_id:
                 raise errors.RequestError(msg='request_id 不能为空')
         existing_task = self._tasks.get(request_id)
-        if existing_task is not None and not existing_task.done():
-            raise errors.ConflictError(msg=f'语音合成任务正在运行，request_id={request_id}')
+        if existing_task is not None:
+            if existing_task.done():
+                # 已失败的任务仍应向调用方报告失败，不把它当作缓存命中。
+                existing_task.result()
+            return HuoshanStreamTTSResult(request_id=request_id)
+        if tts_cache.is_finished(request_id):
+            return HuoshanStreamTTSResult(request_id=request_id)
         task = asyncio.create_task(
             self._run_stream_task(obj=obj, speaker=speaker, api_key=project.api_key, request_id=request_id),
             name=f'tts-v3:{request_id}',
         )
         self._tasks[request_id] = task
-        task.add_done_callback(lambda _: self._tasks.pop(request_id, None))
+
+        def cleanup(done_task: asyncio.Task[None]) -> None:
+            if self._tasks.get(request_id) is done_task:
+                self._tasks.pop(request_id, None)
+            # 流式接口立即返回，后台异常已记录；取出异常避免无人等待时产生警告。
+            if not done_task.cancelled():
+                done_task.exception()
+
+        task.add_done_callback(cleanup)
         return HuoshanStreamTTSResult(request_id=request_id)
+
+    async def synthesize(self, obj: HuoshanStreamTTSParam) -> bytes:
+        """等待完整合成后返回 MP3；上游失败或音频流中断时抛出异常。"""
+        result = await self.submit(obj)
+        await self._tasks[result.request_id]
+        audio = await tts_cache.get_audio_bytes(request_id=result.request_id)
+        if not audio:
+            raise errors.GatewayError(msg='火山 TTS 3.0 未返回音频数据')
+        return audio
 
     async def query(self, obj: HuoshanStreamTTSParam, request_id: str) -> HuoshanStreamTTSResult:
         """使用已创建音频缓存的请求 ID 启动合成，立即返回。"""
         return await self.submit(obj, request_id=request_id)
 
     async def query_and_wait(self, obj: HuoshanStreamTTSParam, request_id: str) -> HuoshanStreamTTSResult:
-        """使用已有请求 ID 启动合成，等待任务结束后返回。"""
+        """复用已有请求；合成中等待原任务，完成后直接返回。"""
         result = await self.query(obj, request_id)
-        await self._tasks[result.request_id]
+        task = self._tasks.get(result.request_id)
+        if task is not None:
+            # 取消一个等待方不应取消播放或其他等待方正在复用的合成任务。
+            await asyncio.shield(task)
         return result
 
     @staticmethod
@@ -128,8 +153,13 @@ class TTSV3Service:
                 raise errors.GatewayError(msg='火山 TTS 3.0 未返回音频数据')
             if not completed:
                 raise errors.GatewayError(msg='火山 TTS 3.0 音频流意外中断')
-        except Exception as exc:
-            log.error(f'火山 TTS 3.0 合成任务失败：request_id={request_id}，error={exc}')
+        except asyncio.CancelledError:
+            await tts_cache.discard_request(request_id=request_id)
+            raise
+        except Exception:
+            await tts_cache.discard_request(request_id=request_id)
+            log.opt(exception=True).error('火山 TTS 3.0 合成任务失败，request_id={}', request_id)
+            raise
         finally:
             await tts_cache.finish_request(request_id=request_id)
 

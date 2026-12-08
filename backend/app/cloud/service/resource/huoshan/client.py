@@ -1,23 +1,14 @@
 # -*- coding: UTF-8 -*-
-"""火山开放接口和长文本语音合成客户端。"""
+"""火山声音管理开放接口客户端。"""
 
 from __future__ import annotations
 
 import ast
 import asyncio
 import json
-import uuid
 
+from dataclasses import dataclass
 from typing import Any
-
-import httpx
-
-from backend.app.cloud.service.resource.huoshan.exceptions import HuoshanOpenAPIError, HuoshanTTSError
-from backend.app.cloud.service.resource.huoshan.models import (
-    HUOSHAN_TTS_JSON_CONTENT_TYPE,
-    HuoshanLongTextTTSConfig,
-    HuoshanOpenAPIConfig,
-)
 
 import volcenginesdkcore
 
@@ -26,6 +17,36 @@ from volcenginesdkspeechsaasprod20250521 import (
     BatchListMegaTTSTrainStatusRequest,
     SPEECHSAASPROD20250521Api,
 )
+
+
+@dataclass(frozen=True)
+class HuoshanOpenAPIConfig:
+    """声音管理客户端的连接和认证配置。"""
+
+    access_key: str
+    secret_key: str
+    host: str
+    region: str
+    timeout: float
+
+
+class HuoshanOpenAPIError(Exception):
+    """保留上游 HTTP 状态、业务码和请求标识，交由服务层映射为应用异常。"""
+
+    def __init__(
+            self, *, status_code: int, code: str | None, message: str,
+            request_id: str | None = None, payload: Any = None,
+    ) -> None:
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        self.request_id = request_id
+        self.payload = payload
+        super().__init__(message)
+
+    def __str__(self) -> str:
+        detail = f'Huoshan API error [{self.code or "UnknownError"}] {self.message}'
+        return f'{detail} (request_id={self.request_id})' if self.request_id else detail
 
 
 def _get_huoshan_request_id(headers: Any) -> str | None:
@@ -44,9 +65,6 @@ class HuoshanOpenAPIClient:
     LEGACY_SHARED_HOSTS = frozenset({'', 'open.volcengineapi.com'})
 
     def __init__(self, config: HuoshanOpenAPIConfig) -> None:
-        if volcenginesdkcore is None or SPEECHSAASPROD20250521Api is None:
-            raise RuntimeError('火山声音管理接口需要安装 volcengine-python-sdk')
-
         configuration = volcenginesdkcore.Configuration()
         configuration.ak = config.access_key
         configuration.sk = config.secret_key
@@ -135,123 +153,3 @@ class HuoshanOpenAPIClient:
                 if isinstance(value, dict):
                     return value
         return {}
-
-
-class HuoshanLongTextTTSClient:
-    """火山长文本语音合成客户端。"""
-
-    SUCCESS_CODES = {0, 20000000}
-    URL = 'https://openspeech.bytedance.com/api/v3/tts'
-    SUBMIT_URL = f'{URL}/submit'
-    QUERY_URL = f'{URL}/query'
-
-    def __init__(self, config: HuoshanLongTextTTSConfig) -> None:
-        self._config: HuoshanLongTextTTSConfig = config
-        self._client = httpx.AsyncClient(timeout=config.timeout)
-
-    @property
-    def resource_id(self) -> str:
-        return self._config.resource_id
-
-    @property
-    def query_resource_id(self) -> str:
-        return self._config.query_resource_id
-
-    async def close(self) -> None:
-        await self._client.aclose()
-
-    async def submit(self, *, payload: dict[str, Any], resource_id: str | None = None) -> dict[str, Any]:
-        return await self._request_json(
-            url=self.SUBMIT_URL,
-            body=payload,
-            resource_id=resource_id or self._config.resource_id,
-        )
-
-    async def query(self, *, task_id: str, resource_id: str | None = None) -> dict[str, Any]:
-        return await self._request_json(
-            url=self.QUERY_URL,
-            body={'task_id': task_id},
-            resource_id=resource_id or self._config.query_resource_id,
-        )
-
-    async def download_file(self, *, url: str) -> bytes:
-        try:
-            response = await self._client.get(url, follow_redirects=True, timeout=self._config.timeout)
-            response.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            raise HuoshanTTSError(
-                status_code=exc.response.status_code,
-                code='DownloadError',
-                message=f'火山音频下载失败：HTTP {exc.response.status_code}',
-                payload=exc.response.text,
-            ) from exc
-        except httpx.RequestError as exc:
-            raise HuoshanTTSError(
-                status_code=502,
-                code='DownloadError',
-                message=f'火山音频下载失败：{exc}',
-            ) from exc
-        return response.content
-
-    async def _request_json(self, *, url: str, body: dict[str, Any], resource_id: str) -> dict[str, Any]:
-        headers = {
-            'Accept': 'application/json',
-            'Content-Type': HUOSHAN_TTS_JSON_CONTENT_TYPE,
-            'X-Api-App-Id': self._config.app_id,
-            'X-Api-Access-Key': self._config.access_key,
-            'X-Api-Resource-Id': resource_id,
-            'X-Api-Request-Id': uuid.uuid4().hex,
-        }
-        try:
-            response = await self._client.post(url, json=body, headers=headers)
-            response.raise_for_status()
-        except httpx.TimeoutException as exc:
-            raise HuoshanTTSError(
-                status_code=504,
-                code=type(exc).__name__,
-                message=f'火山语音合成请求超时：{type(exc).__name__}：{exc}',
-            ) from exc
-        except httpx.HTTPStatusError as exc:
-            raise HuoshanTTSError(
-                status_code=exc.response.status_code,
-                code=str(exc.response.status_code),
-                message=f'火山语音合成请求失败：HTTP {exc.response.status_code}',
-                payload=exc.response.text,
-                request_id=_get_huoshan_request_id(exc.response.headers),
-            ) from exc
-        except httpx.RequestError as exc:
-            raise HuoshanTTSError(
-                status_code=502,
-                code='RequestError',
-                message=f'火山语音合成请求失败：{type(exc).__name__}：{exc}',
-            ) from exc
-
-        try:
-            data = response.json()
-        except ValueError as exc:
-            raise HuoshanTTSError(
-                status_code=response.status_code,
-                code='InvalidResponse',
-                message='火山语音合成返回了非 JSON 响应',
-                payload=response.text,
-            ) from exc
-        code = int((data or {}).get('code', -1))
-        if code in self.SUCCESS_CODES:
-            request_id = _get_huoshan_request_id(response.headers)
-            if isinstance(data, dict) and request_id:
-                return {**data, '_request_id': request_id}
-            return data
-        raise HuoshanTTSError(
-            status_code=response.status_code,
-            code=str(code),
-            message=str((data or {}).get('message') or '火山语音合成返回错误'),
-            payload=data,
-            request_id=_get_huoshan_request_id(response.headers),
-        )
-
-    @staticmethod
-    def infer_query_resource_id(resource_id: str) -> str:
-        if resource_id in ('seed-tts-1.0', 'seed-tts-2.0'):
-            return 'volc.service_type.10029'
-        return resource_id
-

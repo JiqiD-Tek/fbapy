@@ -8,7 +8,7 @@ import json
 import httpx
 
 from backend.app.cloud.schema.resource.huoshan import HuoshanStreamTTSParam, HuoshanStreamTTSResult
-from backend.app.cloud.service.resource.huoshan.config import PUBLIC_VOICE_RESOURCE_ID_V2, get_voice_project_for_speaker
+from backend.app.cloud.service.resource.huoshan.config import TTS_RESOURCE_ID_V2, get_voice_project_for_speaker
 from backend.app.cloud.service.resource.huoshan.tts.tts_cache import tts_cache
 from backend.common.exception import errors
 from backend.common.log import log
@@ -75,7 +75,7 @@ class TTSV2Service:
     ) -> None:
         headers = {
             'X-Api-Key': api_key,
-            'X-Api-Resource-Id': str(obj.resource_id or '').strip() or PUBLIC_VOICE_RESOURCE_ID_V2,
+            'X-Api-Resource-Id': str(obj.resource_id or '').strip() or TTS_RESOURCE_ID_V2,
             'X-Control-Require-Usage-Tokens-Return': '*',
         }
         payload = {
