@@ -21,6 +21,36 @@ class CRUDScript(CRUDPlus[Script]):
     async def get(self, db: AsyncSession, pk: int) -> Script | None:
         return await self.select_model(db, pk)
 
+    async def get_random(
+        self,
+        db: AsyncSession,
+        *,
+        scene: str,
+        toy_ids: list[int],
+    ) -> Script | None:
+        """随机返回完全匹配场景和玩偶集合的可播放剧本，不限制归属。"""
+        is_postgresql = settings.DATABASE_TYPE == DataBaseType.postgresql
+        toy_count = (
+            sa.func.jsonb_array_length(sa.cast(self.model.toy_ids, postgresql.JSONB))
+            if is_postgresql else sa.func.JSON_LENGTH(self.model.toy_ids)
+        )
+        random_order = sa.func.random() if is_postgresql else sa.func.rand()
+        stmt = sa.select(self.model).where(
+            self.model.deleted == 0,
+            self.model.scene == scene,
+            self.model.resource_type == 0,
+            self.model.play_url.is_not(None),
+            sa.func.trim(self.model.play_url) != '',
+            # AI 生成的剧本默认是草稿；音频就绪后也允许随机播放。
+            sa.or_(
+                self.model.status == 1,
+                sa.and_(self.model.author == 'AI', self.model.status == 0),
+            ),
+            self._build_json_array_contains_condition(self.model.toy_ids, toy_ids),
+            toy_count == len(toy_ids),
+        ).order_by(random_order).limit(1)
+        return await db.scalar(stmt)
+
     async def get_select(
         self,
         title: str | None,
@@ -31,6 +61,7 @@ class CRUDScript(CRUDPlus[Script]):
         album_id: int | None = None,
         content_types: list[int] | None = None,
         resource_type: int | None = None,
+        scene: str | None = None,
     ) -> Select:
         filters = {}
 
@@ -48,6 +79,8 @@ class CRUDScript(CRUDPlus[Script]):
             filters['album_id'] = album_id
         if resource_type is not None:
             filters['resource_type'] = resource_type
+        if scene is not None:
+            filters['scene'] = scene
 
         stmt = await self.select_order('id', 'desc', **filters)
 

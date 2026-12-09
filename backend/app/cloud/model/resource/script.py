@@ -13,7 +13,11 @@ class Script(Base):
     """剧本表。"""
 
     __tablename__ = 'u_script'
-    __table_args__ = (sa.Index('idx_script_album_id', 'album_id'), {'comment': '剧本表。'})
+    __table_args__ = (
+        sa.Index('idx_script_album_id', 'album_id'),
+        sa.Index('idx_script_scene', 'scene'),
+        {'comment': '剧本表'},
+    )
 
     id: Mapped[id_key] = mapped_column(init=False)
     album_id: Mapped[int | None] = mapped_column(
@@ -33,8 +37,12 @@ class Script(Base):
     cover_url: Mapped[str | None] = mapped_column(sa.String(512), comment='剧本封面地址')
     author: Mapped[str | None] = mapped_column(sa.String(128), index=True, comment='作者')
     content: Mapped[list[dict[str, Any]]] = mapped_column(sa.JSON, comment='剧本台词内容')
+    toy_ids: Mapped[list[int]] = mapped_column(sa.JSON, comment='关联的玩偶 ID 列表')
     resource_type: Mapped[int] = mapped_column(
         sa.SmallInteger, default=0, index=True, comment='资源类型：0 普通资源，1 彩蛋资源',
+    )
+    scene: Mapped[str | None] = mapped_column(
+        sa.String(32), default=None, comment='场景标识，如 story、feihualing；NULL 表示未指定',
     )
     play_url: Mapped[str | None] = mapped_column(sa.String(1000), default=None, comment='播放地址')
     duration: Mapped[int] = mapped_column(default=0, comment='时长（秒）')

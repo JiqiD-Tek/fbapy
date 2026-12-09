@@ -17,10 +17,15 @@ from backend.core.conf import settings
 class UsageCalculator:
     """将原始用量换算为整数单位，1 元估算成本对应 100 万单位。"""
 
-    # ASR 按 4.5 元/小时，TTS 按 0.0003 元/字符。
+    # ASR：4.5 元/小时 = 0.075 元/分钟 = 0.00125 元/秒
     ASR_UNITS_PER_SECOND = 1_250
+
+    # TTS：豆包 TTS2.0 / 声音复刻2.0 = 0.0003 元/字符
     TTS_UNITS_PER_CHARACTER = 300
-    # 只有字符数时，按输入和输出文本合计的字符数估算 LLM 用量。
+
+    # LLM 粗估：
+    # 真实按 token 计费；当前账单可见输出约 3.6 units/token。
+    # 若暂时只能拿到字符数，这里用 4 units/字符 做保守整数近似。
     LLM_UNITS_PER_CHARACTER_ESTIMATE = 4
 
     @classmethod

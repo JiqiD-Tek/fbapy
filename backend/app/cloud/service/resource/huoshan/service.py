@@ -416,13 +416,15 @@ class HuoshanVoiceService:
                 script = await script_service.create_script(db=db, obj=CreateScriptParam(
                     album_id=None, title=result.text[:256], summary=result.text, cover_url=None,
                     author='AI', resource_type=ScriptResourceType.NORMAL, content_types=[1],
+                    scene=result.scene,
+                    toy_ids=result.toy_ids,
                     content=content, play_url=play_url, duration=script_audio_builder.get_content_duration(content),
                     baby_id=result.baby_id, status=0, remark=result.text,
                 ))
                 script_id = script.id
             log.info('玩偶故事剧本已保存，task_id={}，script_id={}', task_id, script_id)
-        except Exception:
-            log.opt(exception=True).error('玩偶故事剧本保存失败，task_id={}', task_id)
+        except Exception as ex:
+            log.opt(exception=True).error('玩偶故事剧本保存失败，task_id={}，ex={}', task_id, ex)
 
     @staticmethod
     async def _record_completed_toy_story_usage(result: HuoshanToyStoryScriptResult) -> None:

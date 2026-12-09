@@ -28,21 +28,33 @@ class ScriptService:
         return script
 
     @staticmethod
+    async def get_random_script(
+            *, db: AsyncSession, scene: str, toy_ids: list[int],
+    ) -> Script | None:
+        """短按播放入口：按场景和完整玩偶集合随机查询可播放剧本。"""
+        normalized_toy_ids = sorted(set(toy_ids))
+        if not normalized_toy_ids or any(toy_id <= 0 for toy_id in normalized_toy_ids):
+            raise errors.RequestError(msg='玩偶 ID 列表不能为空，且必须为正整数')
+        return await script_dao.get_random(db, scene=scene, toy_ids=normalized_toy_ids)
+
+    @staticmethod
     async def get_script_list(
             *, db: AsyncSession, title: str | None = None, author: str | None = None,
             status: int | None = None, baby_id: int | None = None, favorite: int | None = None,
             album_id: int | None = None, content_types: list[int] | None = None,
             resource_type: ScriptResourceType | None = None,
+            scene: str | None = None,
     ) -> dict[str, Any]:
         stmt = await script_dao.get_select(
             title=title, author=author, status=status, baby_id=baby_id, favorite=favorite,
             album_id=album_id, content_types=ScriptService._normalize_content_types(content_types),
-            resource_type=resource_type,
+            resource_type=resource_type, scene=scene,
         )
         return await paging_data(db, stmt)
 
     @staticmethod
     async def create_script(*, db: AsyncSession, obj: CreateScriptParam) -> Script:
+        """统一保存关联玩偶，普通创建与 AI 生成共用该入口。"""
         if not obj.title.strip():
             raise errors.RequestError(msg='剧本标题不能为空')
         await ScriptService._ensure_baby_exists(db=db, baby_id=obj.baby_id)
@@ -51,7 +63,8 @@ class ScriptService:
             album = await script_album_dao.get(db, album_id)
             if not album:
                 raise errors.NotFoundError(msg='剧本专辑不存在')
-        return await script_dao.create(db, obj)
+        toy_ids = sorted(set(obj.toy_ids) | {line.toy_id for line in obj.content})
+        return await script_dao.create(db, obj.model_copy(update={'toy_ids': toy_ids}))
 
     @staticmethod
     async def update_script(*, db: AsyncSession, pk: int, obj: UpdateScriptParam) -> int:
@@ -67,6 +80,9 @@ class ScriptService:
         if 'album_id' in payload:
             payload['album_id'] = target_album_id
         content = payload.get('content', script.content)
+        if 'content' in payload or 'toy_ids' in payload:
+            # 只改元数据时保留原列表；修改内容时使用本次参与列表和新台词重新计算。
+            payload['toy_ids'] = sorted(set(payload.get('toy_ids') or []) | {line['toy_id'] for line in content})
         if target_album_id is not None:
             album = await script_album_dao.get(db, target_album_id)
             if not album:

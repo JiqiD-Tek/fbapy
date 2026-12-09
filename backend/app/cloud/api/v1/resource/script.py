@@ -8,6 +8,7 @@ from fastapi import APIRouter, Path, Query, Request
 from backend.app.cloud.schema.resource.script import (
     CreateScriptParam,
     GetScriptDetail,
+    PositiveToyId,
     ScriptResourceType,
     UpdateScriptFavoriteParam,
     UpdateScriptParam,
@@ -22,8 +23,8 @@ from backend.app.cloud.service.resource.script_album_service import script_album
 from backend.app.cloud.service.resource.script_service import script_service
 from backend.common.pagination import DependsPagination, PageData
 from backend.common.response.response_schema import ResponseModel, ResponseSchemaModel, response_base
-from backend.common.security.jwt import DependsJwtAuth
 from backend.common.security.auth import DependsDeviceOrJwtAuth
+from backend.common.security.jwt import DependsJwtAuth
 from backend.database.db import CurrentSession, CurrentSessionTransaction
 
 router = APIRouter()
@@ -100,6 +101,16 @@ async def delete_script_album(
     return response_base.success() if count > 0 else response_base.fail()
 
 
+@router.get('/random', summary='按场景和玩偶组合随机获取可播放剧本', dependencies=[DependsDeviceOrJwtAuth])
+async def get_random_script(
+    db: CurrentSession,
+    scene: Annotated[str, Query(min_length=1, max_length=32, description='场景标识，如 story、feihualing')],
+    toy_ids: Annotated[list[PositiveToyId], Query(min_length=1, max_length=10, description='完全匹配的玩偶 ID 集合')],
+) -> ResponseSchemaModel[GetScriptDetail | None]:
+    script = await script_service.get_random_script(db=db, scene=scene, toy_ids=toy_ids)
+    return response_base.success(data=GetScriptDetail.model_validate(script) if script is not None else None)
+
+
 @router.get('/{pk}', summary='获取剧本详情', dependencies=[DependsJwtAuth])
 async def get_script(
     db: CurrentSession,
@@ -116,6 +127,7 @@ async def get_script_paginated(
     author: Annotated[str | None, Query(description='作者')] = None,
     status: Annotated[int | None, Query(description='状态')] = None,
     resource_type: Annotated[ScriptResourceType | None, Query(description='资源类型：0 普通资源，1 彩蛋资源')] = None,
+    scene: Annotated[str | None, Query(min_length=1, max_length=32, description='场景标识，如 story、feihualing')] = None,
     baby_id: Annotated[int | None, Query(description='宝宝 ID')] = None,
     favorite: Annotated[int | None, Query(description='是否收藏：0 否，1 是')] = None,
     album_id: Annotated[int | None, Query(description='剧本专辑 ID')] = None,
@@ -134,6 +146,7 @@ async def get_script_paginated(
         album_id=album_id,
         content_types=content_types,
         resource_type=resource_type,
+        scene=scene,
     )
     page_data['items'] = [GetScriptDetail.model_validate(item) for item in page_data['items']]
     return response_base.success(data=page_data)
