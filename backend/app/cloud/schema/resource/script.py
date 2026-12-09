@@ -72,7 +72,7 @@ class ScriptSchemaBase(SchemaBase):
     content: list[ScriptLine] = Field(min_length=1, description='剧本台词内容')
     toy_ids: list[PositiveToyId] | None = Field(
         description='关联玩偶 ID 列表，保存时去重排序并合入台词中的玩偶，未传时从台词提取',
-        )
+    )
     baby_id: int | None = Field(None, gt=0, description='宝宝 ID，NULL 表示平台剧本')
     favorite: int = Field(default=0, ge=0, le=1, description='是否收藏：0 否，1 是')
     version: int = Field(default=1, ge=1, description='版本号')

@@ -96,6 +96,8 @@ class TTSV3Service:
             'pitch': pitch,
             'instructions': instructions or [],
             'dialect_boost': dialect_boost,
+            'similarity_boost': True,
+            'fidelity_boost': True,
         }
 
     @classmethod
@@ -114,7 +116,7 @@ class TTSV3Service:
             'enable_subtitle': False,
             'enable_markdown_filter': obj.enable_markdown_filter,
             'text_normalization': obj.text_normalization,
-            'output_format': {'format': 'mp3', 'sample_rate': 24000, 'bit_rate': 64000},
+            'output_format': {'format': 'mp3', 'sample_rate': 24000, 'bit_rate': 16000},
         }
         if obj.language_code is not None:
             payload['language_code'] = obj.language_code

@@ -415,6 +415,10 @@ class Settings(BaseSettings):
     ]
 
     # 火山 TTS
+    JS61_1_BYTES_TTS_APPID: str = ''
+    JS61_1_BYTES_TTS_TOKEN: str = ''
+    JS61_1_BYTES_TTS3_API_KEY: str = ''
+
     JS61_BYTES_TTS_APPID: str = ''
     JS61_BYTES_TTS_TOKEN: str = ''
     JS61_BYTES_TTS3_API_KEY: str = ''
