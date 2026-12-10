@@ -11,6 +11,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import ConfigDict, Field, StringConstraints, field_validator, model_validator
 
+from backend.app.cloud.schema.ndef import NdefReadSchemaBase, ToyNdefBytes
 from backend.common.schema import SchemaBase
 
 PositiveToyId = Annotated[int, Field(gt=0)]
@@ -95,9 +96,9 @@ class GetToySeriesDetail(ToySeriesInfo):
     updated_time: datetime | None = Field(None, description='更新时间')
 
 
-class ToyReadSchemaBase(SchemaBase):
+class ToyReadSchemaBase(NdefReadSchemaBase):
     series_id: int | None = Field(None, description='玩偶系列 ID')
-    tag_id: str | None = Field(None, description='玩偶 NFC 标签 ID')
+    ndef_bytes: ToyNdefBytes | None = Field(None, description='NDEF TLV 十六进制（含 FE、去除填充零，最大 128 字节）')
     name: str | None = Field(None, description='玩偶名称')
     color: str | None = Field(None, description='玩偶主题颜色')
     tag: str | None = Field(None, description='玩偶标签')
@@ -132,7 +133,7 @@ class ToyRelatedInfo(ToyReadSchemaBase):
 class CreateToyParam(SchemaBase):
     series_id: int | None = Field(None, gt=0, description='玩偶系列 ID')
     name: str = Field(min_length=1, max_length=128, description='玩偶名称')
-    tag_id: str | None = Field(None, min_length=1, max_length=64, description='玩偶 NFC 标签 ID')
+    ndef_bytes: ToyNdefBytes | None = Field(None, description='NDEF TLV 十六进制（含 FE、去除填充零，最大 128 字节）')
     color: str | None = Field(None, max_length=32, description='玩偶主题颜色')
     tag: str | None = Field(None, max_length=256, description='玩偶标签')
     system_prompt: str = Field(min_length=1, description='系统提示词')
@@ -158,7 +159,6 @@ class CreateToyParam(SchemaBase):
         return _strip_required_text(value)
 
     @field_validator(
-        'tag_id',
         'avatar_url',
         'color',
         'tag',
@@ -190,7 +190,7 @@ class CreateToyParam(SchemaBase):
 class UpdateToyParam(SchemaBase):
     series_id: int | None = Field(None, gt=0, description='玩偶系列 ID')
     name: str | None = Field(None, min_length=1, max_length=128, description='玩偶名称')
-    tag_id: str | None = Field(None, min_length=1, max_length=64, description='玩偶 NFC 标签 ID')
+    ndef_bytes: ToyNdefBytes | None = Field(None, description='NDEF TLV 十六进制（含 FE、去除填充零，最大 128 字节）')
     color: str | None = Field(None, max_length=32, description='玩偶主题颜色')
     tag: str | None = Field(None, max_length=256, description='玩偶标签')
     system_prompt: str | None = Field(None, min_length=1, description='系统提示词')
@@ -216,7 +216,6 @@ class UpdateToyParam(SchemaBase):
         return _strip_required_text(value)
 
     @field_validator(
-        'tag_id',
         'avatar_url',
         'color',
         'tag',

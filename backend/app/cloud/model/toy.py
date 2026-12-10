@@ -47,8 +47,8 @@ class Toy(Base):
         default=None, index=True, comment='玩偶系列 ID',
     )
     name: Mapped[str | None] = mapped_column(sa.String(128), default=None, index=True, comment='玩偶名称')
-    tag_id: Mapped[str | None] = mapped_column(
-        sa.String(64), default=None, unique=True, index=True, comment='玩偶 NFC 标签 ID',
+    ndef_bytes: Mapped[bytes | None] = mapped_column(
+        sa.LargeBinary(128), default=None, comment='NDEF 有效 TLV 原始字节（含 FE、不含填充零），最大 128 字节',
     )
     color: Mapped[str | None] = mapped_column(sa.String(32), default=None, comment='玩偶主题颜色')
     tag: Mapped[str | None] = mapped_column(sa.String(256), default=None, comment='玩偶标签')

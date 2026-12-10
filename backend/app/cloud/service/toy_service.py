@@ -6,7 +6,8 @@
 @Date    : 2026/07/06
 """
 
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 import sqlalchemy as sa
 
@@ -149,14 +150,14 @@ class ToyService:
             db: AsyncSession,
             series_id: int | None = None,
             name: str | None = None,
-            tag_id: str | None = None,
+            ndef_bytes: bytes | None = None,
             voice_language: str | None = None,
             status: int | None = None,
     ) -> dict[str, Any]:
         toy_select = await toy_dao.get_select(
             series_id=series_id,
             name=ToyService._normalize_query_text(name),
-            tag_id=ToyService._normalize_query_text(tag_id),
+            ndef_bytes=ndef_bytes,
             voice_language=ToyService._normalize_query_text(voice_language),
             status=status,
         )
@@ -209,8 +210,7 @@ class ToyService:
                 current_toy_id=pk,
             )
         try:
-            count = await toy_dao.update(db, pk, payload)
-            return count
+            return await toy_dao.update(db, pk, payload)
         except IntegrityError:
             raise errors.ServerError(msg='更新玩偶失败，请稍后重试') from None
 
@@ -344,7 +344,6 @@ class ToyService:
             return None
         normalized = value.strip()
         return normalized or None
-
 
     @staticmethod
     def _validate_voice_binding(

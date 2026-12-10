@@ -86,19 +86,19 @@ VOICE_PROJECTS: tuple[VoiceProject, ...] = (
             VoiceProfile('S_7V2ryDOZ1', '海豹-卡卡'),
         ),
     ),
-    # VoiceProject(
-    #     name='JS61_1',
-    #     app_id=settings.JS61_1_BYTES_TTS_APPID.strip(),
-    #     access_token=settings.JS61_1_BYTES_TTS_TOKEN.strip(),
-    #     api_key=settings.JS61_1_BYTES_TTS3_API_KEY.strip(),
-    #     voices=(
-    #         VoiceProfile('S_vDnBqJKn2', '李白'),
-    #         VoiceProfile('S_pw5BqJKn2', '杜甫'),
-    #         VoiceProfile('S_jpNAqJKn2', '王维'),
-    #         VoiceProfile('S_5atAqJKn2', '苏轼'),
-    #         VoiceProfile('S_1YjyqJKn2', '李清照'),
-    #     ),
-    # ),
+    VoiceProject(
+        name='JS61_1',
+        app_id=settings.JS61_1_BYTES_TTS_APPID.strip(),
+        access_token=settings.JS61_1_BYTES_TTS_TOKEN.strip(),
+        api_key=settings.JS61_1_BYTES_TTS3_API_KEY.strip(),
+        voices=(
+            VoiceProfile('S_vDnBqJKn2', '李白'),
+            VoiceProfile('S_pw5BqJKn2', '杜甫'),
+            VoiceProfile('S_jpNAqJKn2', '王维'),
+            VoiceProfile('S_5atAqJKn2', '苏轼'),
+            VoiceProfile('S_1YjyqJKn2', '李清照'),
+        ),
+    ),
 )
 
 _DEFAULT_PROJECT = next(project for project in VOICE_PROJECTS if project.name == DEFAULT_PROJECT_NAME)

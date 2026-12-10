@@ -22,6 +22,7 @@ from backend.app.cloud.schema.device.toy import (
     UpdateToyParam,
     UpdateToySeriesParam,
 )
+from backend.common.security.ndef import NdefParser
 
 
 class CRUDToySeries(CRUDPlus[ToySeries]):
@@ -80,7 +81,7 @@ class CRUDToy(CRUDPlus[Toy]):
         *,
         series_id: int | None,
         name: str | None,
-        tag_id: str | None,
+        ndef_bytes: bytes | None,
         voice_language: str | None,
         status: int | None,
     ) -> Select:
@@ -90,8 +91,10 @@ class CRUDToy(CRUDPlus[Toy]):
             stmt = stmt.where(self.model.series_id == series_id)
         if name is not None:
             stmt = stmt.where(self.model.name.like(f'%{name}%'))
-        if tag_id is not None:
-            stmt = stmt.where(self.model.tag_id == tag_id)
+        if ndef_bytes is not None:
+            tlv = NdefParser.normalize(ndef_bytes)
+            # 兼容历史完整用户区镜像和新的有效 TLV 存储。
+            stmt = stmt.where(self.model.ndef_bytes.in_((tlv, tlv.ljust(128, b'\x00'))))
         if voice_language is not None:
             stmt = stmt.where(self.model.voice_language == voice_language)
         if status is not None:

@@ -22,10 +22,11 @@ from backend.app.cloud.schema.device.toy import (
     UpdateToyParam,
     UpdateToySeriesParam,
 )
+from backend.app.cloud.schema.ndef import ToyNdefBytes
 from backend.app.cloud.service.toy_service import toy_service
 from backend.common.pagination import DependsPagination, PageData
 from backend.common.response.response_schema import ResponseModel, ResponseSchemaModel, response_base
-from backend.common.security.auth import DependsDeviceAuth, DependsDeviceOrJwtAuth
+from backend.common.security.auth import DependsDeviceOrJwtAuth
 from backend.common.security.jwt import DependsJwtAuth
 from backend.database.db import CurrentSession, CurrentSessionTransaction
 
@@ -101,7 +102,9 @@ async def get_toy_paginated(
     db: CurrentSession,
     series_id: Annotated[int | None, Query(description='玩偶系列 ID')] = None,
     name: Annotated[str | None, Query(description='玩偶名称')] = None,
-    tag_id: Annotated[str | None, Query(description='NFC 标签 ID')] = None,
+    ndef_bytes: Annotated[
+        ToyNdefBytes | None, Query(description='NDEF TLV 十六进制（含 FE、自动去除填充零，最大 128 字节）')
+    ] = None,
     voice_language: Annotated[str | None, Query(description='音色语言，如 zh-CN、en-US、zh-TW')] = None,
     status: Annotated[int | None, Query(description='状态')] = None,
 ) -> ResponseSchemaModel[PageData[GetToyDetail]]:
@@ -109,7 +112,7 @@ async def get_toy_paginated(
         db=db,
         series_id=series_id,
         name=name,
-        tag_id=tag_id,
+        ndef_bytes=ndef_bytes,
         voice_language=voice_language,
         status=status,
     )
