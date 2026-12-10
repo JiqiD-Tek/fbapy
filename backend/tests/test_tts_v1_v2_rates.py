@@ -45,11 +45,12 @@ def v2_response(event):
     return b'\x11\x94\x10\x00' + struct.pack('>iI', event, 4) + b'test' + struct.pack('>I', 2) + b'{}'
 
 
-@pytest.mark.parametrize('route,service_class,service_module,base_module', [
-    ('v1', tts_v1.TTSV1Service, tts_v1, tts_v1),
-    ('stream_v1', tts_stream_v1.TTSStreamV1Service, tts_stream_v1, tts_v1),
-    ('v2', tts_v2.TTSV2Service, tts_v2, tts_v2),
-    ('stream_v2', tts_stream_v2.TTSStreamV2Service, tts_stream_v2, tts_v2),
+@pytest.mark.parametrize('route,service_class,service_module,base_module,resource_id,expected_cluster', [
+    ('v1', tts_v1.TTSV1Service, tts_v1, tts_v1, None, 'volcano_tts'),
+    ('stream_v1', tts_stream_v1.TTSStreamV1Service, tts_stream_v1, tts_v1, None, 'volcano_tts'),
+    ('stream_v1', tts_stream_v1.TTSStreamV1Service, tts_stream_v1, tts_v1, 'seed-icl-1.0', 'volcano_icl'),
+    ('v2', tts_v2.TTSV2Service, tts_v2, tts_v2, None, None),
+    ('stream_v2', tts_stream_v2.TTSStreamV2Service, tts_stream_v2, tts_v2, None, None),
 ])
 @pytest.mark.parametrize('rates,expected_v1', [
     ({}, {'speed_ratio': 1.0, 'loudness_ratio': 1.0}),
@@ -57,7 +58,7 @@ def v2_response(event):
     ({'speech_rate': -50, 'loudness_rate': 100}, {'speed_ratio': 0.5, 'loudness_ratio': 2.0}),
 ])
 def test_rates_reach_upstream_and_audio_is_playable(
-        monkeypatch, route, service_class, service_module, base_module, rates, expected_v1,
+        monkeypatch, route, service_class, service_module, base_module, resource_id, expected_cluster, rates, expected_v1,
 ):
     cache = TTSCache()
     service = service_class()
@@ -107,7 +108,7 @@ def test_rates_reach_upstream_and_audio_is_playable(
             monkeypatch.setattr(httpx, 'AsyncClient', lambda **kwargs: upstream)
         async with async_client(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
             response = await client.post(f'/api/v1/resource/huoshan/tts/{route}', json={
-                'text': text, 'speaker': 'speaker', **rates,
+                'text': text, 'speaker': 'speaker', 'resource_id': resource_id, **rates,
             })
             assert response.status_code == 200
             request_id = response.json()['data']['request_id']
@@ -137,6 +138,7 @@ def test_rates_reach_upstream_and_audio_is_playable(
     assert len(payloads) == (2 if route == 'stream_v2' else 1)
     for payload in payloads:
         if route in {'v1', 'stream_v1'}:
+            assert payload['app']['cluster'] == expected_cluster
             assert payload['audio']['speed_ratio'] == expected_v1['speed_ratio']
             assert payload['audio']['loudness_ratio'] == expected_v1['loudness_ratio']
             assert payload['request']['operation'] == ('query' if route == 'v1' else 'submit')

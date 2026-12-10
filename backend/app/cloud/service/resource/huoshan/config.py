@@ -12,6 +12,7 @@ DEFAULT_PROJECT_NAME = 'default'
 TTS_RESOURCE_ID_V1 = 'seed-tts-1.0'
 TTS_RESOURCE_ID_V2 = 'seed-tts-2.0'
 # 复刻
+ICL_RESOURCE_ID_V1 = 'seed-icl-1.0'
 ICL_RESOURCE_ID_V2 = 'seed-icl-2.0'
 
 

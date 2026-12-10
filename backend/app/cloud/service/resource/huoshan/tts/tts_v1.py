@@ -9,6 +9,7 @@ import httpx
 
 from backend.app.cloud.schema.resource.huoshan import HuoshanStreamTTSParam, HuoshanStreamTTSResult
 from backend.app.cloud.service.resource.huoshan.config import (
+    ICL_RESOURCE_ID_V1,
     TTS_RESOURCE_ID_V1,
     get_voice_project_for_speaker,
 )
@@ -37,8 +38,8 @@ class TTSV1Service:
             raise errors.ServerError(msg=f'火山 TTS 1.0 项目未配置访问凭证：project={project.name}')
 
         resource_id = str(obj.resource_id or '').strip()
-        if resource_id and resource_id != TTS_RESOURCE_ID_V1:
-            raise errors.RequestError(msg=f'火山 TTS 1.0 仅支持资源 ID：{TTS_RESOURCE_ID_V1}')
+        if resource_id and resource_id not in (TTS_RESOURCE_ID_V1, ICL_RESOURCE_ID_V1):
+            raise errors.RequestError(msg=f'火山 TTS 1.0 支持的资源 ID 为 {TTS_RESOURCE_ID_V1} 或 {ICL_RESOURCE_ID_V1}')
 
         if request_id is None:
             request_id = await tts_cache.create_new_request()
@@ -88,7 +89,7 @@ class TTSV1Service:
             'app': {
                 'appid': app_id,
                 'token': access_token,
-                'cluster': 'volcano_tts',
+                'cluster': 'volcano_icl' if (obj.resource_id or '').strip() == ICL_RESOURCE_ID_V1 else 'volcano_tts',
             },
             'user': {'uid': request_id},
             'audio': {

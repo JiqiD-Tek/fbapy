@@ -27,6 +27,7 @@ from backend.app.cloud.service.resource.huoshan.tts.tts_cache import tts_cache
 from backend.app.cloud.service.resource.huoshan.tts.tts_stream_v2 import tts_stream_v2_service
 from backend.app.cloud.service.resource.huoshan.tts.tts_stream_v3 import tts_stream_v3_service
 from backend.app.cloud.service.resource.huoshan.tts.tts_stream_v1 import tts_stream_v1_service
+from backend.app.cloud.service.resource.huoshan.tts.tts_v0 import tts_v0_service
 from backend.app.cloud.service.resource.huoshan.tts.tts_v1 import tts_v1_service
 from backend.app.cloud.service.resource.huoshan.tts.tts_v2 import tts_v2_service
 from backend.app.cloud.service.resource.huoshan.tts.tts_v3 import tts_v3_service
@@ -137,6 +138,18 @@ async def get_huoshan_story_synthesis(
 
 
 @router.post(
+    '/tts/v0',
+    summary='提交火山长文本 HTTP 异步语音合成任务',
+    response_model_by_alias=False,
+)
+async def submit_huoshan_v0_tts(
+        obj: HuoshanStreamTTSParam,
+) -> ResponseSchemaModel[HuoshanStreamTTSResult]:
+    data = await tts_v0_service.submit(obj)
+    return response_base.success(data=data)
+
+
+@router.post(
     '/tts/v1',
     summary='提交火山 TTS 1.0 HTTP 非流式语音合成任务',
     response_model_by_alias=False,
@@ -224,7 +237,10 @@ async def tts(
 async def _generate_mp3_response(request_id: str) -> StreamingResponse:
     async def audio_generator() -> AsyncGenerator[bytes, None]:
         try:
-            async with tts_cache.stream_audio_generator(request_id=request_id) as stream:
+            # 长文本任务在完整音频就绪后才产生首包，等待上限与合成服务保持一致。
+            async with tts_cache.stream_audio_generator(
+                request_id=request_id, timeout=tts_v0_service.SYNTHESIS_TIMEOUT_SECONDS,
+            ) as stream:
                 async for chunk in stream:
                     yield chunk
         except Exception as exc:
@@ -273,7 +289,9 @@ async def _generate_wav_response(request_id: str) -> StreamingResponse:
         yield generate_wav_header(sample_rate=24000, channels=1, bit_depth=16)
 
         try:
-            async with tts_cache.stream_audio_generator(request_id=request_id) as stream:
+            async with tts_cache.stream_audio_generator(
+                request_id=request_id, timeout=tts_v0_service.SYNTHESIS_TIMEOUT_SECONDS,
+            ) as stream:
                 async for chunk in stream:
                     yield chunk
         except Exception as exc:
