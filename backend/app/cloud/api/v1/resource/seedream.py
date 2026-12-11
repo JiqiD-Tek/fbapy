@@ -11,7 +11,7 @@ from backend.app.cloud.service.resource.huoshan.seedream.service import seedream
 from backend.common.response.response_schema import ResponseSchemaModel, response_base
 from backend.common.security.jwt import DependsJwtAuth
 
-router = APIRouter(dependencies=[DependsJwtAuth])
+router = APIRouter(dependencies=[])
 
 
 @router.post('/text-to-image', summary='Seedream 文生图')
