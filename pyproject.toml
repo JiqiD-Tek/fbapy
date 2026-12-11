@@ -79,6 +79,7 @@ dependencies = [
   "vikingdb-python-sdk>=0.1.18",
   "wechatpayv3>=2.0.4",
   "pymongo>=4.20.2",
+  "arkruntime>=0.28.0",
 ]
 dynamic = ["version"]
 

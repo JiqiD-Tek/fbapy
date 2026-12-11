@@ -98,7 +98,7 @@ class GetToySeriesDetail(ToySeriesInfo):
 
 class ToyReadSchemaBase(NdefReadSchemaBase):
     series_id: int | None = Field(None, description='玩偶系列 ID')
-    ndef_bytes: ToyNdefBytes | None = Field(None, description='NDEF TLV 十六进制（含 FE、去除填充零，最大 128 字节）')
+    ndef_bytes: ToyNdefBytes | None = Field(None, description='NDEF TLV（每字节 2 位、支持空格，最大 128 字节）')
     name: str | None = Field(None, description='玩偶名称')
     color: str | None = Field(None, description='玩偶主题颜色')
     tag: str | None = Field(None, description='玩偶标签')
@@ -133,7 +133,7 @@ class ToyRelatedInfo(ToyReadSchemaBase):
 class CreateToyParam(SchemaBase):
     series_id: int | None = Field(None, gt=0, description='玩偶系列 ID')
     name: str = Field(min_length=1, max_length=128, description='玩偶名称')
-    ndef_bytes: ToyNdefBytes | None = Field(None, description='NDEF TLV 十六进制（含 FE、去除填充零，最大 128 字节）')
+    ndef_bytes: ToyNdefBytes | None = Field(None, description='NDEF TLV（每字节 2 位、支持空格，最大 128 字节）')
     color: str | None = Field(None, max_length=32, description='玩偶主题颜色')
     tag: str | None = Field(None, max_length=256, description='玩偶标签')
     system_prompt: str = Field(min_length=1, description='系统提示词')
@@ -190,7 +190,7 @@ class CreateToyParam(SchemaBase):
 class UpdateToyParam(SchemaBase):
     series_id: int | None = Field(None, gt=0, description='玩偶系列 ID')
     name: str | None = Field(None, min_length=1, max_length=128, description='玩偶名称')
-    ndef_bytes: ToyNdefBytes | None = Field(None, description='NDEF TLV 十六进制（含 FE、去除填充零，最大 128 字节）')
+    ndef_bytes: ToyNdefBytes | None = Field(None, description='NDEF TLV（每字节 2 位、支持空格，最大 128 字节）')
     color: str | None = Field(None, max_length=32, description='玩偶主题颜色')
     tag: str | None = Field(None, max_length=256, description='玩偶标签')
     system_prompt: str | None = Field(None, min_length=1, description='系统提示词')

@@ -92,7 +92,7 @@ async def get_card_paginated(
     series_id: Annotated[int | None, Query(gt=0, description='卡片系列 ID')] = None,
     name: Annotated[str | None, Query(description='卡片名称')] = None,
     ndef_bytes: Annotated[
-        CardNdefBytes | None, Query(description='NDEF TLV 十六进制（含 FE、自动去除填充零，最大 128 字节）')
+        CardNdefBytes | None, Query(description='NDEF TLV（每字节 2 位、支持空格，最大 128 字节）')
     ] = None,
     status: Annotated[int | None, Query(ge=0, le=1, description='状态')] = None,
 ) -> ResponseSchemaModel[PageData[GetCardDetail]]:

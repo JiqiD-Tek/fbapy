@@ -42,7 +42,13 @@ def test_card_router_registration_and_auth_dependencies() -> None:
 
     app = FastAPI()
     app.include_router(v1)
-    paths = app.openapi()['paths']
+    document = app.openapi()
+    paths = document['paths']
+    assert set(document['components']['schemas']['NdefInfo']['properties']) == {
+        'type_name',
+        'protocol_version',
+        'product_id',
+    }
     prefix = f'{settings.FASTAPI_API_V1_PATH}/terminal/cards'
     assert set(paths[prefix]) == {'get', 'post'}
     assert set(paths[f'{prefix}/series']) == {'get', 'post'}
@@ -127,7 +133,7 @@ def test_card_and_series_lifecycle() -> None:
             }
             card = (await client.post('/cards', json=payload)).raise_for_status().json()['data']
             pk = card['id']
-            assert card['name'] == 'Card' and card['ndef_bytes'] == CARD_NDEF.hex()
+            assert card['name'] == 'Card' and card['ndef_bytes'] == CARD_NDEF.hex(' ').upper()
             assert card['opening_audio_urls'] == ['https://example.com/open.mp3']
             detail = (await client.get(f'/cards/{pk}')).raise_for_status().json()['data']
             assert detail['series']['id'] == sid
@@ -173,12 +179,12 @@ def test_legacy_ndef_mirrors_read_filter_and_resave_without_padding(*, toy: bool
             async with sessions.begin() as db:
                 await db.execute(update(model).where(model.id == int(pk)).values(ndef_bytes=tlv.ljust(128, b'\x00')))
             detail = (await client.get(f'{path}/{pk}')).raise_for_status().json()['data']
-            assert detail['ndef_bytes'] == tlv.hex()
+            assert detail['ndef_bytes'] == tlv.hex(' ').upper()
             assert detail['ndef_info']['product_id'] == 2
             for query in (tlv, tlv.ljust(128, b'\x00')):
                 page = await client.get(path, params={'ndef_bytes': query.hex()})
                 assert page.raise_for_status().json()['data']['total'] == 1
-                assert page.json()['data']['items'][0]['ndef_bytes'] == tlv.hex()
+                assert page.json()['data']['items'][0]['ndef_bytes'] == tlv.hex(' ').upper()
             (await client.put(f'{path}/{pk}', json={'ndef_bytes': detail['ndef_bytes']})).raise_for_status()
             async with sessions() as db:
                 assert (await db.get(model, int(pk))).ndef_bytes == tlv
@@ -193,7 +199,7 @@ def test_card_ndef_duplicates_and_missing_series() -> None:
             first = (await client.post('/cards', json=payload)).raise_for_status().json()['data']
             second = (await client.post('/cards', json=payload)).raise_for_status().json()['data']
             pk = second['id']
-            assert first['ndef_bytes'] == second['ndef_bytes'] == CARD_NDEF.hex()
+            assert first['ndef_bytes'] == second['ndef_bytes'] == CARD_NDEF.hex(' ').upper()
             assert (await client.post('/cards', json={'name': 'bad', 'series_id': 999})).status_code == 404
             assert (await client.put(f'/cards/{pk}', json={'series_id': 999})).status_code == 404
             assert (await client.put(f'/cards/{pk}', json={})).status_code == 400
@@ -295,38 +301,37 @@ def test_ndef_binary_round_trip_filter_update_and_clear(*, toy: bool, padding: b
             other = TOY_NDEF_OTHER if toy else CARD_NDEF_OTHER
             expected_info = {
                 'type_name': 'jiqid.com:toy' if toy else 'jiqid.com:card',
-                'category': 'toy' if toy else 'card',
                 'protocol_version': 1,
                 'product_id': 2,
             }
             submitted = raw.ljust(128, b'\x00') if padding else raw
-            payload = {'name': 'NDEF', 'ndef_bytes': submitted.hex().upper()}
+            payload = {'name': 'NDEF', 'ndef_bytes': submitted.hex(' ').upper() if padding else submitted.hex()}
             if toy:
                 payload['system_prompt'] = 'Test prompt'
             created = (await client.post(path, json=payload)).raise_for_status().json()['data']
             pk = created['id']
-            assert created['ndef_bytes'] == raw.hex()
+            assert created['ndef_bytes'] == raw.hex(' ').upper()
             assert created['ndef_info'] == expected_info
             assert 'tag_id' not in created
             async with sessions() as db:
                 saved = await db.get(model, int(pk))
                 assert isinstance(saved.ndef_bytes, bytes) and saved.ndef_bytes == raw
             detail = (await client.get(f'{path}/{pk}')).raise_for_status().json()['data']
-            assert detail['ndef_bytes'] == raw.hex()
+            assert detail['ndef_bytes'] == raw.hex(' ').upper()
             assert detail['ndef_info'] == expected_info
             batch = await client.get(f'{path}/batch', params={'toy_ids' if toy else 'card_ids': pk})
-            assert batch.raise_for_status().json()['data'][0]['ndef_bytes'] == raw.hex()
+            assert batch.raise_for_status().json()['data'][0]['ndef_bytes'] == raw.hex(' ').upper()
             assert batch.json()['data'][0]['ndef_info'] == expected_info
-            page = await client.get(path, params={'ndef_bytes': submitted.hex().upper()})
+            page = await client.get(path, params={'ndef_bytes': created['ndef_bytes']})
             assert page.raise_for_status().json()['data']['total'] == 1
             assert page.json()['data']['items'][0]['ndef_info'] == expected_info
             page = await client.get(path, params={'ndef_bytes': other.hex()})
             assert page.raise_for_status().json()['data']['total'] == 0
             (await client.put(f'{path}/{pk}', json={'name': 'Renamed'})).raise_for_status()
-            assert (await client.get(f'{path}/{pk}')).json()['data']['ndef_bytes'] == raw.hex()
+            assert (await client.get(f'{path}/{pk}')).json()['data']['ndef_bytes'] == raw.hex(' ').upper()
             (await client.put(f'{path}/{pk}', json={'ndef_bytes': other.hex()})).raise_for_status()
             updated = (await client.get(f'{path}/{pk}')).json()['data']
-            assert updated['ndef_bytes'] == other.hex()
+            assert updated['ndef_bytes'] == other.hex(' ').upper()
             assert updated['ndef_info'] == expected_info | {'product_id': 510}
             for invalid in ('', '0', raw.hex()[:-1], '00' * 127, 'ff' * 129, 'gg' * 128, '00 ' * 128):
                 response = await client.put(f'{path}/{pk}', json={'ndef_bytes': invalid})

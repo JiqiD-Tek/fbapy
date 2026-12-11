@@ -94,7 +94,7 @@ class GetCardSeriesDetail(CardSeriesInfo):
 
 class CardReadSchemaBase(NdefReadSchemaBase):
     series_id: int | None = Field(None, description='卡片系列 ID')
-    ndef_bytes: CardNdefBytes | None = Field(None, description='NDEF TLV 十六进制（含 FE、去除填充零，最大 128 字节）')
+    ndef_bytes: CardNdefBytes | None = Field(None, description='NDEF TLV（每字节 2 位、支持空格，最大 128 字节）')
     name: str | None = Field(None, description='卡片名称')
     color: str | None = Field(None, description='卡片主题颜色')
     tag: str | None = Field(None, description='卡片标签')
@@ -109,7 +109,7 @@ class CardReadSchemaBase(NdefReadSchemaBase):
 class CreateCardParam(SchemaBase):
     series_id: int | None = Field(None, gt=0, description='卡片系列 ID')
     name: str = Field(min_length=1, max_length=128, description='卡片名称')
-    ndef_bytes: CardNdefBytes | None = Field(None, description='NDEF TLV 十六进制（含 FE、去除填充零，最大 128 字节）')
+    ndef_bytes: CardNdefBytes | None = Field(None, description='NDEF TLV（每字节 2 位、支持空格，最大 128 字节）')
     color: str | None = Field(None, max_length=32, description='卡片主题颜色')
     tag: str | None = Field(None, max_length=256, description='卡片标签')
     avatar_url: str | None = Field(None, max_length=512, description='卡片图片地址')
@@ -140,7 +140,7 @@ class CreateCardParam(SchemaBase):
 class UpdateCardParam(SchemaBase):
     series_id: int | None = Field(None, gt=0, description='卡片系列 ID')
     name: str | None = Field(None, min_length=1, max_length=128, description='卡片名称')
-    ndef_bytes: CardNdefBytes | None = Field(None, description='NDEF TLV 十六进制（含 FE、去除填充零，最大 128 字节）')
+    ndef_bytes: CardNdefBytes | None = Field(None, description='NDEF TLV（每字节 2 位、支持空格，最大 128 字节）')
     color: str | None = Field(None, max_length=32, description='卡片主题颜色')
     tag: str | None = Field(None, max_length=256, description='卡片标签')
     avatar_url: str | None = Field(None, max_length=512, description='卡片图片地址')

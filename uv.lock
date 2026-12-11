@@ -483,6 +483,24 @@ wheels = [
 ]
 
 [[package]]
+name = "arkruntime"
+version = "0.28.0"
+source = { registry = "https://mirrors.aliyun.com/pypi/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "distro" },
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "sniffio" },
+    { name = "typing-extensions" },
+    { name = "volcengine-python-sdk" },
+]
+sdist = { url = "https://mirrors.aliyun.com/pypi/packages/f0/1d/e92bf2bede8088e0e49b288423ca097a83e3a9028e79598c95ce816746a1/arkruntime-0.28.0.tar.gz", hash = "sha256:c58ab58fa5c44f15711506c0225773d22464f434fcc7f18ae77b45d7928512f5" }
+wheels = [
+    { url = "https://mirrors.aliyun.com/pypi/packages/44/89/a8c41d5bc74ba5caa3e05f4ec49cccb40106e0f220d4e9d69adc55224221/arkruntime-0.28.0-py3-none-any.whl", hash = "sha256:f23e8afb56dd3649e454c5e4e0058d2a79cdcd93579c8c911f8f2070572a6bba" },
+]
+
+[[package]]
 name = "asgiref"
 version = "3.13.0"
 source = { registry = "https://mirrors.aliyun.com/pypi/simple" }
@@ -1368,6 +1386,7 @@ dependencies = [
     { name = "alibabacloud-dysmsapi20180501" },
     { name = "alibabacloud-oss-v2" },
     { name = "alibabacloud-sts20150401" },
+    { name = "arkruntime" },
     { name = "asgiref" },
     { name = "asyncmy" },
     { name = "asyncpg" },
@@ -1453,6 +1472,7 @@ requires-dist = [
     { name = "alibabacloud-dysmsapi20180501", specifier = ">=1.0.10" },
     { name = "alibabacloud-oss-v2", specifier = ">=1.2.1" },
     { name = "alibabacloud-sts20150401", specifier = ">=1.2.0" },
+    { name = "arkruntime", specifier = ">=0.28.0" },
     { name = "asgiref", specifier = ">=3.13.0" },
     { name = "asyncmy", specifier = ">=0.2.17" },
     { name = "asyncpg", specifier = ">=0.32.0" },
@@ -2268,10 +2288,10 @@ wheels = [
 [[package]]
 name = "idna"
 version = "3.21"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/7b/f2/49de8a3ad60ecb57466235a74f9446cf644604ae187b9d8bde736ba95a62/idna-3.21.tar.gz", hash = "sha256:13c8b14853c5c336eaab526f3390817e9c8fcd8fa175abdd1a7480a5c94f99cb", size = 225738, upload-time = "2026-12-04T01:41:56.416Z" }
+source = { registry = "https://mirrors.aliyun.com/pypi/simple" }
+sdist = { url = "https://mirrors.aliyun.com/pypi/packages/7b/f2/49de8a3ad60ecb57466235a74f9446cf644604ae187b9d8bde736ba95a62/idna-3.21.tar.gz", hash = "sha256:13c8b14853c5c336eaab526f3390817e9c8fcd8fa175abdd1a7480a5c94f99cb" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1a/b2/3b613e8a32f9de30d202ae40031f4946248eb716797a3ecb4fc9d9610ef5/idna-3.21-py3-none-any.whl", hash = "sha256:387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7", size = 69750, upload-time = "2026-12-04T01:41:55.252Z" },
+    { url = "https://mirrors.aliyun.com/pypi/packages/1a/b2/3b613e8a32f9de30d202ae40031f4946248eb716797a3ecb4fc9d9610ef5/idna-3.21-py3-none-any.whl", hash = "sha256:387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7" },
 ]
 
 [[package]]
@@ -2548,7 +2568,7 @@ wheels = [
 [[package]]
 name = "langsmith"
 version = "0.16.7"
-source = { registry = "https://pypi.org/simple" }
+source = { registry = "https://mirrors.aliyun.com/pypi/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "distro" },
@@ -2565,9 +2585,9 @@ dependencies = [
     { name = "xxhash" },
     { name = "zstandard" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/52/00/e8a59aa829064dcbc96a07c2ecc3c9bf4fd22da2cf40781bd72d2e56edfd/langsmith-0.16.7.tar.gz", hash = "sha256:d19d15d41ce8335d4a3bafd9579f781989011aa92acac055fb65fc6c27deb661", size = 5188960, upload-time = "2026-12-03T19:35:45.964Z" }
+sdist = { url = "https://mirrors.aliyun.com/pypi/packages/52/00/e8a59aa829064dcbc96a07c2ecc3c9bf4fd22da2cf40781bd72d2e56edfd/langsmith-0.16.7.tar.gz", hash = "sha256:d19d15d41ce8335d4a3bafd9579f781989011aa92acac055fb65fc6c27deb661" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8a/7e/1901cfec89d0a0f395dffc2e84e9603536c5c6b540638b01888ad2946c6f/langsmith-0.16.7-py3-none-any.whl", hash = "sha256:a2a2cb6765e5d6d119e964d3261698257070cf69184fee824465821873133d63", size = 1091674, upload-time = "2026-12-03T19:35:43.411Z" },
+    { url = "https://mirrors.aliyun.com/pypi/packages/8a/7e/1901cfec89d0a0f395dffc2e84e9603536c5c6b540638b01888ad2946c6f/langsmith-0.16.7-py3-none-any.whl", hash = "sha256:a2a2cb6765e5d6d119e964d3261698257070cf69184fee824465821873133d63" },
 ]
 
 [[package]]

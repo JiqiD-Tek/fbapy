@@ -103,7 +103,7 @@ async def get_toy_paginated(
     series_id: Annotated[int | None, Query(description='玩偶系列 ID')] = None,
     name: Annotated[str | None, Query(description='玩偶名称')] = None,
     ndef_bytes: Annotated[
-        ToyNdefBytes | None, Query(description='NDEF TLV 十六进制（含 FE、自动去除填充零，最大 128 字节）')
+        ToyNdefBytes | None, Query(description='NDEF TLV（每字节 2 位、支持空格，最大 128 字节）')
     ] = None,
     voice_language: Annotated[str | None, Query(description='音色语言，如 zh-CN、en-US、zh-TW')] = None,
     status: Annotated[int | None, Query(description='状态')] = None,

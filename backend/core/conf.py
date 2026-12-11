@@ -444,6 +444,7 @@ class Settings(BaseSettings):
     # 豆包大模型
     DOUBAO_API_KEY: str = ''
     DOUBAO_BASE_URL: str = ''
+    SEEDREAM_MODEL: str = 'doubao-seedream-5-5-261028'
 
     # Viking Memory
     VIKING_MEMORY_ENABLED: bool = False
