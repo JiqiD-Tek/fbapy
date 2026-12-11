@@ -77,6 +77,18 @@ SEEDREAM_MODEL='doubao-seedream-5-5-261028'
 
 ## Python 调用
 
+项目内可直接运行文生图脚本，修改 `main()` 中的 `prompt` 后生成图片并打印最终链接：
+
+```bash
+python -m backend.scripts.seedream_text_to_image
+```
+
+项目内可直接运行图生图脚本，使用指定参考图地址并打印最终图片链接：
+
+```bash
+python -m backend.scripts.seedream_image_to_image
+```
+
 ```python
 from backend.app.cloud.service.resource.huoshan.seedream import (
     SeedreamImageToImageParam,

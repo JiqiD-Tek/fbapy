@@ -18,8 +18,6 @@ from backend.app.cloud.service.resource.huoshan.seedream.schemas import (
 from backend.common.exception import errors
 from backend.core.conf import settings
 
-DEFAULT_BASE_URL = 'https://ark.cn-beijing.volces.com/api/v3'
-
 
 class SeedreamService:
     TIMEOUT_SECONDS = 180.0
@@ -39,7 +37,7 @@ class SeedreamService:
         api_key = settings.DOUBAO_API_KEY.strip()
         if not api_key:
             raise errors.ServerError(msg='请配置 DOUBAO_API_KEY，使用具备 Seedream 模型权限的方舟 API Key')
-        base_url = (settings.DOUBAO_BASE_URL.strip() or DEFAULT_BASE_URL).rstrip('/')
+        base_url = settings.DOUBAO_BASE_URL.strip().rstrip('/')
         model = obj.model or settings.SEEDREAM_MODEL.strip()
         if not model:
             raise errors.ServerError(msg='请配置 SEEDREAM_MODEL')
@@ -57,16 +55,16 @@ class SeedreamService:
             # 不自动重试生成请求，避免重复生成与计费。
             async with asyncio.timeout(timeout):
                 async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(timeout, connect=15.0),
-                    transport=self._transport,
-                    event_hooks={'response': [capture_response]},
+                        timeout=httpx.Timeout(timeout, connect=15.0),
+                        transport=self._transport,
+                        event_hooks={'response': [capture_response]},
                 ) as http_client:
                     async with AsyncArk(
-                        base_url=base_url,
-                        api_key=api_key,
-                        max_retries=0,
-                        timeout=timeout,
-                        http_client=http_client,
+                            base_url=base_url,
+                            api_key=api_key,
+                            max_retries=0,
+                            timeout=timeout,
+                            http_client=http_client,
                     ) as client:
                         generated = await client.images.generate(**payload)
         except (TimeoutError, ArkAPITimeoutError):
@@ -113,9 +111,13 @@ class SeedreamService:
 
     @staticmethod
     def _raise_upstream_error(status: int, body: dict[str, Any], request_id: str | None) -> None:
-        detail = body.get('error')
+        detail = body.get('error') if isinstance(body, dict) else None
+        if isinstance(detail, dict) and isinstance(detail.get('error'), dict):
+            detail = detail['error']
         code = detail.get('code') if isinstance(detail, dict) else None
         data = {'upstream_status': status, 'upstream_code': code, 'request_id': request_id}
+        if code == 'InputImageSensitiveContentDetected':
+            raise errors.RequestError(msg='参考图未通过方舟内容审核，请使用其他参考图', data=data)
         if status in (401, 403):
             raise errors.ServerError(msg='方舟 API Key 或 Seedream 模型权限配置异常', data=data)
         if status == 429:
