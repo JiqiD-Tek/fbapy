@@ -21,7 +21,7 @@ async def main() -> None:
     try:
         created = await seedance_service.create_task(SeedanceCreateTaskParam(
             content=[{'type': 'text', 'text': prompt}],
-            resolution='720p', ratio='9:16', duration=5, generate_audio=True, watermark=True,
+            resolution='720p', ratio='9:16', duration=4, generate_audio=True, watermark=True,
         ))
         print(f'视频任务已创建：{created.id}', flush=True)
         async with asyncio.timeout(30 * 60):

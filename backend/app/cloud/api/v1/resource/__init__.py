@@ -18,10 +18,12 @@ from backend.app.cloud.api.v1.resource.ximalaya import router as ximalaya_router
 
 router = APIRouter()
 
+router.include_router(ximalaya_router, prefix='/ximalaya', tags=['喜马拉雅'])
+
 router.include_router(huoshan_router, prefix='/huoshan', tags=['火山引擎'])
 router.include_router(seedream_router, prefix='/huoshan/seedream', tags=['火山 Seedream 图片生成'])
 router.include_router(seedance_router, prefix='/huoshan/seedance', tags=['火山 Seedance 视频生成'])
-router.include_router(ximalaya_router, prefix='/ximalaya', tags=['喜马拉雅'])
+
 router.include_router(audio_router, prefix='/audio', tags=['音频'])
 router.include_router(script_router, prefix='/scripts', tags=['剧本', '剧本专辑'])
 

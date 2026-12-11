@@ -18,13 +18,27 @@ SEEDANCE_MODEL='doubao-seedance-2-5-260628'
 
 ## API
 
+### 上传图片参考素材
+
+`POST /api/v1/resource/huoshan/seedance/upload`
+
+使用 `multipart/form-data`，字段名为 `file`。接口限制沿用项目图片配置，默认支持 jpg、jpeg、png、gif、webp，
+最大 5 MB。上传完成后返回的 `data.url` 可直接作为创建任务时 `image_url.url` 的值。
+
+图片按扩展名归类保存，例如 PNG 图片路径为 `cloud/png/20261211/202612111732_c2a763.png`。
+
 ### 创建任务
 
 `POST /api/v1/resource/huoshan/seedance/tasks`
 
 ```json
 {
-  "content": [{"type": "text", "text": "绘本风格的小狐狸在花园追逐蝴蝶，无字幕"}],
+  "content": [
+    {
+      "type": "text",
+      "text": "绘本风格的小狐狸在花园追逐蝴蝶，无字幕"
+    }
+  ],
   "resolution": "720p",
   "ratio": "16:9",
   "duration": 5,
@@ -51,12 +65,12 @@ SEEDANCE_MODEL='doubao-seedance-2-5-260628'
 
 `content` 的结构与方舟一致；一项只包含与 `type` 对应的内容字段：
 
-| 类型 | 内容示例 | role |
-| --- | --- | --- |
-| 文本 | `{"type":"text","text":"画面描述"}` | 不传 |
-| 首帧图片 | `{"type":"image_url","image_url":{"url":"https://..."},"role":"first_frame"}` | `first_frame` |
-| 尾帧图片 | 同上 | `last_frame` |
-| 参考图片 | 同上 | `reference_image` |
+| 类型   | 内容示例                                                                              | role              |
+|------|-----------------------------------------------------------------------------------|-------------------|
+| 文本   | `{"type":"text","text":"画面描述"}`                                                   | 不传                |
+| 首帧图片 | `{"type":"image_url","image_url":{"url":"https://..."},"role":"first_frame"}`     | `first_frame`     |
+| 尾帧图片 | 同上                                                                                | `last_frame`      |
+| 参考图片 | 同上                                                                                | `reference_image` |
 | 参考视频 | `{"type":"video_url","video_url":{"url":"https://..."},"role":"reference_video"}` | `reference_video` |
 | 参考音频 | `{"type":"audio_url","audio_url":{"url":"https://..."},"role":"reference_audio"}` | `reference_audio` |
 
@@ -64,13 +78,13 @@ SEEDANCE_MODEL='doubao-seedance-2-5-260628'
 Base64 data URL、素材 ID。Base64 图片最大 30 MB，音频最大 15 MB，整个请求体最大 64 MB。
 URL 素材的真实时长、尺寸、编码及可访问性由方舟校验，服务端不预下载素材。
 
-| 场景 | 参数约束 |
-| --- | --- |
-| 文生视频 | 提供文本，时长 4～30 秒或 `-1` |
-| 首帧/首尾帧 | 一张首帧、最多一张尾帧，`ratio=adaptive` 或不传；不能混用全模态参考素材 |
-| 全模态参考 | 传参考素材，`omni_reference_task_type=reference` 或 `auto`，可显式指定 `ratio=9:16` 等比例 |
-| 视频编辑 | `omni_reference_task_type=edit`，必须有参考视频，`ratio=adaptive`、`duration=-1` 或不传 |
-| 视频延长 | `omni_reference_task_type=extend`，必须有参考视频，`ratio=adaptive` 或不传 |
+| 场景     | 参数约束                                                                       |
+|--------|----------------------------------------------------------------------------|
+| 文生视频   | 提供文本，时长 4～30 秒或 `-1`                                                       |
+| 首帧/首尾帧 | 一张首帧、最多一张尾帧，`ratio=adaptive` 或不传；不能混用全模态参考素材                               |
+| 全模态参考  | 传参考素材，`omni_reference_task_type=reference` 或 `auto`，可显式指定 `ratio=9:16` 等比例 |
+| 视频编辑   | `omni_reference_task_type=edit`，必须有参考视频，`ratio=adaptive`、`duration=-1` 或不传 |
+| 视频延长   | `omni_reference_task_type=extend`，必须有参考视频，`ratio=adaptive` 或不传             |
 
 编辑和延长的提示词须明确表达对应意图，例如“编辑视频：删除 @视频1 中的行人”或“向后延长 @视频1”。
 `auto` 由模型判断实际任务，推荐 `ratio=adaptive`、`duration=-1`。
@@ -82,10 +96,15 @@ URL 素材的真实时长、尺寸、编码及可访问性由方舟校验，服�
 ```json
 {
   "content": [
-    {"type": "text", "text": "参考图中的人物自然活动，微风吹动头发，无字幕"},
+    {
+      "type": "text",
+      "text": "参考图中的人物自然活动，微风吹动头发，无字幕"
+    },
     {
       "type": "image_url",
-      "image_url": {"url": "https://example.com/reference.png"},
+      "image_url": {
+        "url": "https://example.com/reference.png"
+      },
       "role": "reference_image"
     }
   ],
@@ -110,7 +129,14 @@ Flash 只支持 480p、720p，不支持 Draft。模型名为 `ep-...` 时，实�
 ```json
 {
   "model": "doubao-seedance-2-5-260628",
-  "content": [{"type": "draft_task", "draft_task": {"id": "DRAFT_TASK_ID"}}],
+  "content": [
+    {
+      "type": "draft_task",
+      "draft_task": {
+        "id": "DRAFT_TASK_ID"
+      }
+    }
+  ],
   "resolution": "1080p",
   "output_format": "mov",
   "watermark": true

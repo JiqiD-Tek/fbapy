@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from pydantic import ValidationError
 
 from backend.app.cloud.api.v1.resource import seedance as api
+from backend.app.cloud.service.resource.providers.storage import StorageService
 from backend.app.cloud.service.resource.huoshan.seedance.schemas import (
     SeedanceCreateTaskParam,
     SeedanceCreateTaskResult,
@@ -207,7 +208,9 @@ def test_api_routes_and_full_registration(monkeypatch):
     app.include_router(api.router, prefix='/seedance')
 
     async def run():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url='http://test',
+        ) as client:
             created = await client.post('/seedance/tasks', json={'content': [PROMPT]})
             assert created.raise_for_status().json()['data']['id'] == 'task-api'
             result = await client.get('/seedance/tasks/task-api')
@@ -222,6 +225,44 @@ def test_api_routes_and_full_registration(monkeypatch):
     prefix = settings.FASTAPI_API_V1_PATH + '/resource/huoshan/seedance'
     assert 'post' in paths[prefix + '/tasks']
     assert 'get' in paths[prefix + '/tasks/{task_id}']
+
+
+def test_upload_image_uses_storage_service_and_returns_cdn_url(monkeypatch):
+    captured = {}
+
+    class FakeStorage:
+        async def upload_bytes(self, **kwargs):
+            captured.update(kwargs)
+            return 'https://media.example/fba/png/user/asset.png'
+
+    monkeypatch.setattr(api, 'StorageService', FakeStorage)
+    app = FastAPI()
+    app.include_router(api.router, prefix='/seedance')
+    async def run():
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url='http://test',
+        ) as client:
+            response = await client.post(
+                '/seedance/upload', files={'file': ('fox.PNG', b'fake-image', 'image/png')},
+            )
+            assert response.raise_for_status().json()['data']['url'] == 'https://media.example/fba/png/user/asset.png'
+            assert captured == {'ext': 'png', 'data': b'fake-image'}
+
+    asyncio.run(run())
+
+
+def test_storage_service_upload_bytes_delegates_to_oss(monkeypatch):
+    calls = []
+
+    class FakeOSS:
+        async def upload_bytes(self, **kwargs):
+            calls.append(kwargs)
+            return 'https://media.example/image.png'
+
+    monkeypatch.setattr('backend.app.cloud.service.resource.providers.storage.oss_client', FakeOSS())
+    result = asyncio.run(StorageService('fba').upload_bytes(ext='.PNG', data=b'image'))
+    assert result == 'https://media.example/image.png'
+    assert calls[0]['data'] == b'image' and calls[0]['key'].startswith('cloud/png/')
 
 
 @pytest.mark.parametrize('script_name', ['seedance_text_to_video', 'seedance_image_to_video'])
@@ -248,4 +289,4 @@ def test_scripts_poll_and_print_results(monkeypatch, capsys, script_name, status
             asyncio.run(script.main())
         assert caught.value.code == 1
     assert create.await_count == 1 and get.await_count == 2
-    assert create.await_args.args[0].ratio == ('adaptive' if 'image' in script_name else '16:9')
+    assert create.await_args.args[0].ratio == '9:16'

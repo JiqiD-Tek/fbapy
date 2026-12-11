@@ -23,7 +23,7 @@ async def main() -> None:
                 {'type': 'image_url', 'image_url': {'url': image_url}, 'role': 'reference_image'},
             ],
             omni_reference_task_type='reference',
-            resolution='720p', ratio='9:16', duration=5, generate_audio=True, watermark=True,
+            resolution='720p', ratio='9:16', duration=4, generate_audio=True, watermark=True,
         ))
         print(f'视频任务已创建：{created.id}', flush=True)
         async with asyncio.timeout(30 * 60):
